@@ -1,0 +1,25 @@
+| Escalón (reservas/s) | Franjas | Logradas (req/s) | p50 (ms) | p95 (ms) | p99 (ms) | Errores (%) | SLO | Esperas por bloqueo | Tiempo esperando (ms) | Espera media (ms) | Esperando a la vez |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | :---: | ---: | ---: | ---: | ---: |
+| 10 | misma | 10,0 | 7,6 | 21,5 | 35,6 | 0,00 | sí | 33 | 241 | 7,3 | 0,1 |
+| 10 | distintas | 10,0 | 7,4 | 17,0 | 28,1 | 6,33 | no | 1 | 21 | 21,0 | 0,0 |
+| 25 | misma | 25,0 | 5,3 | 17,3 | 33,3 | 0,00 | sí | 40 | 535 | 13,4 | 0,0 |
+| 25 | distintas | 25,0 | 5,9 | 28,3 | 48,5 | 0,00 | sí | 74 | 1598 | 21,6 | 0,1 |
+| 50 | misma | 50,0 | 4,5 | 38,4 | 63,1 | 0,00 | sí | 216 | 5715 | 26,5 | 0,8 |
+| 50 | distintas | 50,0 | 5,5 | 60,1 | 94,3 | 0,00 | sí | 231 | 9108 | 39,4 | 0,6 |
+| 100 | misma | 100,0 | 27,6 | 468,3 | 856,3 | 11,40 | no | 1835 | 232406 | 126,7 | 9,0 |
+| 100 | distintas | 100,0 | 6,9 | 147,6 | 274,6 | 0,00 | sí | 830 | 68143 | 82,1 | 6,0 |
+
+CPU (% de un núcleo, mediana de la meseta)
+
+| Escalón (reservas/s) | Franjas | operaciones | mysql | integracion-1 | integracion-2 |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 10 | misma | 5,1 | 6,5 | 1,3 | 1,5 |
+| 10 | distintas | 6,3 | 6,5 | 1,3 | 1,4 |
+| 25 | misma | 11,3 | 9,5 | 2,2 | 2,0 |
+| 25 | distintas | 10,3 | 9,7 | 2,6 | 3,9 |
+| 50 | misma | 17,1 | 14,9 | 3,9 | 3,8 |
+| 50 | distintas | 19,2 | 18,7 | 4,7 | 6,5 |
+| 100 | misma | 51,2 | 25,4 | 7,7 | 7,5 |
+| 100 | distintas | 31,7 | 29,7 | 8,7 | 8,3 |
+
+Franja 2026-12-03T10:00:00-03:00: traslados_reservados 0 → 5908 (+5908); reservas con 201: 5908; requests: 6251. Coinciden: no hubo sobrerreserva.

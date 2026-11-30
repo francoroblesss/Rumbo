@@ -2,6 +2,8 @@
 
 Medición de la limitación declarada en `docs/ARCHITECTURE.md` §10: **las reservas sobre una misma franja se atienden de a una** (bloqueo de la fila con `SELECT … FOR UPDATE`, [ADR-022](../adr/ADR-022-consistencia-y-concurrencia.md), D4). Se sigue el método de [ADR-015](../adr/ADR-015-capacidad-y-costos.md) (escalones, SLO y regla del límite) y el estilo del [informe de la Entrega 2](informe-entrega-2.md).
 
+> **Actualizado el 30/11/2026:** desde la búsqueda (09/11) los números de abajo ya no se reproducen. Con el sistema completo, la reserva sobre una misma franja cumple el SLO hasta 50 reservas/s y no a 100. Ver [Remedición del 30/11/2026](#remedición-del-30112026-examen-final).
+
 - **Fecha:** 2026-11-08, de 17:17 a 17:25 UTC (una corrida completa de `bash pruebas/carga/ejecutar-misma-franja.sh`).
 - **Scripts y datos crudos:** [`pruebas/carga/`](../../pruebas/carga/): `misma-franja.js`, `resultado-<misma|repartidas>.json` (k6), `bloqueos-<modo>.txt` (contadores de InnoDB cada 2 s), `stats-<modo>.txt` (`docker stats` cada 5 s) y `verificacion-misma.json`. Las tablas salen de `node pruebas/carga/resumir-misma-franja.mjs`.
 - **Máquina:** notebook Apple M2 (8 núcleos, 8 GB) con macOS 26 y Docker Desktop (3,8 GB para Docker). Todo el sistema y k6 corren en la misma máquina: los números sirven para **comparar los dos modos** entre sí, no como capacidad absoluta de producción. Es otra máquina que la de la Entrega 2, así que las latencias no se comparan con ese informe.
@@ -68,3 +70,35 @@ Medición de la limitación declarada en `docs/ARCHITECTURE.md` §10: **las rese
 ## Conclusión para D4 y D13
 - **D4 (ADR-022):** la garantía se cumple bajo carga: con 6249 reservas simultáneas sobre una franja, a hasta 100 por segundo, se ocuparon exactamente 6249 lugares para 6249 `201`, sin errores ni deadlocks. El costo de serializar por fila existe (la espera por bloqueo crece con la tasa y se ve en el p99 a 50 reservas/s), pero hasta 100 reservas/s queda dentro del SLO y no es mayor que el de repartir las reservas entre franjas. El bloqueo pesimista por fila es suficiente para el volumen esperado.
 - **D13 (ADR-015):** la reserva sobre una misma franja **soporta más de 100 reservas/s** en esta máquina, con p95 ≤ 62 ms. El principal límite por la regla es `mysql` (21,5 % de un núcleo), sin saturar. El siguiente paso es el mismo que dejó la Entrega 2: medir escalones mayores.
+
+## Remedición del 30/11/2026 (examen final)
+Al recorrer la consigna con el sistema completo, esta prueba dio **81,8 % de errores a 100 reservas/s sobre la misma franja**, contra el 0 % de arriba. Se repitió en **la misma notebook** (Docker Desktop con 6,2 GB), con volúmenes limpios y cambiando una cosa por vez. Salidas en [`remedicion-final/`](remedicion-final/README.md).
+
+| Corrida | Código | Sistema | 50/s misma: p95 · errores | 100/s misma: p95 · errores | 100/s distintas: p95 · errores | Espera media por bloqueo (100/s misma) |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| 08/11 (arriba) | antes de la búsqueda | `gateway memcached` | 31,2 ms · 0 % | 62,0 ms · 0 % | 76,5 ms · 0 % | 40,8 ms |
+| 30/11 | tag `presentacion` (indexador, timeout de 2 s, sin reintento) | `gateway memcached solr` | 58,0 ms · 0 % | 198,6 ms · 0 % | 120,4 ms · 0 % | 81,9 ms |
+| 30/11 | `main` (reintento de ADR-035) | `gateway memcached solr` | 93,8 ms · 0 % | 308,6 ms · 0 % | 202,6 ms · 0 % | 119,8 ms |
+| 30/11 | `main` | **sistema completo** (17 contenedores, con observabilidad) | 120,2 ms · 0 % | 843,6 ms · **36,5 %** | 625,1 ms · **6,0 %** | 177,3 ms |
+
+**D4 se sigue cumpliendo en todas las corridas:** la franja terminó con exactamente tantos lugares ocupados como respuestas `201` (6249, 6249 y 5148), también en la que tuvo errores. Ningún error dejó una reserva de más.
+
+**Qué cambió desde el 08/11**
+- **La búsqueda (09/11):** cada reserva publica un evento que el indexador de Solr aplica en el mismo proceso de Operaciones, con un *soft commit* por escritura (`ARCHITECTURE.md` §10). Con el mismo código de reserva, el p95 a 100/s pasó de 62 a ~200 ms y la espera media por el bloqueo de la franja se duplicó (de 41 a 82 ms). No se midió por separado cuánto aporta cada parte (CPU del indexador, Solr y el resto de los contenedores en la misma máquina).
+- **El sistema completo** (Grafana LGTM, el MySQL de logs, Notificaciones, la web, el clima) corre en la misma notebook que k6 y vuelve a duplicar la latencia.
+- **El reintento de ADR-035 (23/11)** no cambia nada mientras la reserva tarda menos de 1 s (en `main` con `gateway memcached solr` no hubo ni un reintento). Lo que cambia es qué pasa cuando tarda más:
+  - con el sistema completo, a 100 reservas/s el p99 de la misma franja llega a 1,75 s. Integración abandona el intento al segundo (**135 pedidos `499`** en Operaciones) y lo reintenta (**139 reintentos**). El reintento vuelve a ponerse en la cola del mismo bloqueo, y con eso aumenta la contención: los reintentos contra una dependencia saturada multiplican la carga (teórico 7);
+  - el **breaker se abre** (7 cambios de estado) y desde ahí la reserva responde `503` con `Retry-After` al instante, sin llegar a MySQL. Es el riesgo que ADR-035 ya anotaba ("un timeout de 1 s deja menos margen si Operaciones se vuelve lenta"), y la premisa con la que se eligió el segundo (p99 ≤ 139 ms) ya no vale a 100 reservas/s con el sistema completo;
+  - con el timeout anterior (2 s, sin reintento), esos pedidos habrían esperado en lugar de reintentarse. No se midió el tag `presentacion` con el sistema completo.
+
+**Principal límite y capacidad (D13, ADR-015), al 30/11**
+- **Con el sistema completo en esta máquina, la reserva sobre una misma franja cumple el SLO hasta 50 reservas/s** (p95 120 ms, 0 % de errores). A 100 reservas/s no lo cumple (36,5 % de errores, todos `503` reintentables).
+- **El límite ya no es la CPU** (`mysql` usa 25 % de un núcleo y `operaciones` 28 % a 100/s en la misma franja). Es **la latencia de la transacción serializada por la franja**: cuando pasa el segundo, el reintento y el breaker convierten la lentitud en `503`. La protección funciona como se diseñó: falla rápido y no pierde ni duplica nada. Pero deja de atender pedidos que con más espera se habrían atendido.
+- **Para el tráfico de Rumbo no hace falta cambiar nada hoy:**
+  - el gateway limita cada organización a 60 pedidos por minuto (`interfaces-internas.md` §2): 50 reservas por segundo sobre una misma franja exigen más de 50 organizaciones reservando a la vez esa franja;
+  - en producción cada franja tiene cupo para 4 traslados (§4.1).
+- Si alguna vez hiciera falta, las salidas son tres, cada una con un ADR nuevo:
+  - darle a la reserva un timeout por intento mayor, con la misma cantidad de intentos dentro del tope de 4 s;
+  - limitar los reintentos con un presupuesto (*retry budget*, teórico 7);
+  - abaratar la indexación agrupando los commits (`commitWithin`).
+- **Corrige** lo que dice arriba "soporta más de 100 reservas/s con p95 ≤ 62 ms": eso se midió antes de la búsqueda y sin el resto del sistema. Desde la búsqueda, con el sistema completo, el escalón que no cumple es el de 100.

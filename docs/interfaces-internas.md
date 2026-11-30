@@ -216,7 +216,7 @@ Todos los servicios Gin registran automáticamente, con `observabilidad.Instrume
 | `rumbo_mensajes_publicados_total` | contador | `exchange`, `tipo`, `resultado` | `comun/mensajeria` |
 | `rumbo_outbox_pendientes` | gauge | `servicio` | Operaciones (Integración ya no tiene pendientes de envío, ADR-021) |
 | `rumbo_cache_operaciones_total` | contador | `cache`, `resultado` (`hit`, `miss`, `error`) | Integración (Memcached), Operaciones (clima) |
-| `rumbo_circuito_estado` | gauge (0 cerrado, 1 semiabierto, 2 abierto) | `dependencia` | Integración, Operaciones |
+| `rumbo_circuito_estado` | gauge observable (0 cerrado, 1 semiabierto, 2 abierto): se lee del breaker en cada exportación, con `observabilidad.EstadoCircuito` | `dependencia` | Integración, Operaciones |
 | `rumbo_logs_descartados_total` | contador | `motivo` (`cola_llena`, `mysql`) | Todos (`comun/observabilidad`, ADR-023) |
 | `rumbo_clima_consultas_total` | contador | `resultado` (`operable`, `no_operable`, `no_verificado`), `momento` (`reserva`, `inicio`; §13) | Operaciones |
 | `rumbo_solicitudes_total` | contador | `origen`, `estado` | Operaciones |

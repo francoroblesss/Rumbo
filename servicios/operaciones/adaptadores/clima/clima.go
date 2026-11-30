@@ -64,20 +64,16 @@ var _ puertos.ConsultaClima = (*Cliente)(nil)
 // alerta (CA-35) sin esperar a que haya viento. En la nube queda vacío y no se manda.
 func NuevoCliente(baseURL, apiKey, prefer string) *Cliente {
 	medidor := observabilidad.Medidor()
-	estadoCircuito, _ := medidor.Int64Gauge("rumbo_circuito_estado",
-		metric.WithDescription("Estado del circuit breaker: 0 cerrado, 1 semiabierto, 2 abierto"))
 	cacheOperaciones, _ := medidor.Int64Counter("rumbo_cache_operaciones_total",
 		metric.WithDescription("Operaciones de caché por resultado"))
 	// Nombre genérico, por dependencia y operación, por si otro adaptador también reintenta.
 	reintentos, _ := medidor.Int64Counter("rumbo_reintentos_total",
 		metric.WithDescription("Reintentos de llamadas salientes, por dependencia y operación"))
-	dependencia := metric.WithAttributes(attribute.String("dependencia", nombreDependencia))
-	estadoCircuito.Record(context.Background(), int64(gobreaker.StateClosed), dependencia)
 	// La serie arranca en 0 para que increase() cuente el primer reintento (panel 18).
 	reintentos.Add(context.Background(), 0, metric.WithAttributes(
 		attribute.String("dependencia", nombreDependencia), attribute.String("operacion", "condiciones")))
 
-	return &Cliente{
+	c := &Cliente{
 		url:    baseURL,
 		apiKey: apiKey,
 		prefer: prefer,
@@ -93,7 +89,6 @@ func NuevoCliente(baseURL, apiKey, prefer string) *Cliente {
 			IsSuccessful: func(err error) bool { return err == nil },
 			IsExcluded:   func(err error) bool { return err != nil && !esFalla(err) },
 			OnStateChange: func(_ string, desde, hacia gobreaker.State) {
-				estadoCircuito.Record(context.Background(), int64(hacia), dependencia)
 				slog.Warn("cambió el estado del circuit breaker", slog.String("dependencia", nombreDependencia),
 					slog.String("desde", desde.String()), slog.String("hacia", hacia.String()))
 			},
@@ -102,6 +97,8 @@ func NuevoCliente(baseURL, apiKey, prefer string) *Cliente {
 		cacheOperaciones: cacheOperaciones,
 		reintentos:       reintentos,
 	}
+	observabilidad.EstadoCircuito(nombreDependencia, c.breaker.State)
+	return c
 }
 
 // Operabilidad devuelve la operabilidad del aeropuerto o puertos.ErrClimaNoDisponible.

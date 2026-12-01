@@ -1,0 +1,11 @@
+2026-12-01T00:07:09Z inicio de k6 (4 min de tráfico por el gateway)
+2026-12-01T00:08:09Z PAUSA 1: docker compose pause operaciones
+2026-12-01T00:08:11Z VUELTA 1: docker compose unpause operaciones
+2026-12-01T00:09:09Z PAUSA 2: docker compose pause operaciones
+2026-12-01T00:09:11Z VUELTA 2: docker compose unpause operaciones
+2026-12-01T00:10:09Z PAUSA 3: docker compose pause operaciones
+2026-12-01T00:10:11Z VUELTA 3: docker compose unpause operaciones
+2026-12-01T00:11:19Z fin de k6
+2026-12-01T00:12:30Z métricas en docs/evidencias/verificacion-final/reintentos/metricas.txt
+2026-12-01T00:12:30Z logs extraídos a docs/evidencias/verificacion-final/reintentos/logs.txt
+2026-12-01T00:12:30Z resumen de k6 en docs/evidencias/verificacion-final/reintentos/resumen.md

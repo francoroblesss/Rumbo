@@ -1,0 +1,10 @@
+# Arranque con volúmenes limpios (2026-11-30T23:58:07Z)
+Logs descartados desde el arranque (rumbo_logs_descartados_total, por servicio y motivo):
+[{"m":{"motivo":"mysql"},"v":"0"},{"m":{"motivo":"cola_llena"},"v":"0"},{"m":{"motivo":"cola_llena"},"v":"0"},{"m":{"motivo":"mysql"},"v":"0"},{"m":{"motivo":"mysql"},"v":"0"},{"m":{"motivo":"cola_llena"},"v":"0"},{"m":{"motivo":"mysql"},"v":"0"},{"m":{"motivo":"cola_llena"},"v":"0"},{"m":{"motivo":"cola_llena"},"v":"0"},{"m":{"motivo":"mysql"},"v":"0"},{"m":{"motivo":"cola_llena"},"v":"0"},{"m":{"motivo":"mysql"},"v":"0"}]
+Logs guardados en el MySQL de logs, por servicio:
+gateway	1
+identidad	5
+integracion	6
+notificaciones	3
+operaciones	6
+recursos	2

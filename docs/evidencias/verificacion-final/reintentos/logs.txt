@@ -1,0 +1,5 @@
+Logs del MySQL de logs (ADR-023) entre 2026-12-01 00:07:09 y 2026-12-01 00:11:19 (inicio y fin de k6), horas en UTC.
+
+## Conteo por mensaje e instancia
+
+## Detalle

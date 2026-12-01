@@ -243,7 +243,7 @@ Los scripts de `infra/` crean, al iniciar por primera vez, una base de datos y u
 ## 10. Limitaciones conocidas y deuda técnica aceptada
 **Alcance**
 - **Alcance recortado para la Presentación ([ADR-024](adr/ADR-024-alcance-de-la-presentacion.md)):** sin solicitudes desde la web, contrapropuestas, planes recurrentes, recorridos, asignación de chofer y vehículo, rol chofer, padrón ni preliquidación. Están en `SPEC.md` y en los ADR, y el código de la revisión de solicitudes quedó en el tag `entrega-2`.
-- **Recursos está en esqueleto:** arranca y responde `/salud`, sin funcionalidad. El servicio y su base se mantienen porque el límite de ADR-001 sigue siendo correcto para cuando haya recorridos.
+- **Recursos está en esqueleto:** arranca y responde `/salud`, sin funcionalidad. Su único test de integración prueba la conexión con su MySQL (testcontainers). El servicio y su base se mantienen porque el límite de ADR-001 sigue siendo correcto para cuando haya recorridos.
 - **El operador avanza el traslado a mano** (`EN_CURSO`, `COMPLETADO`) como simplificación de la ejecución del chofer. `ASIGNADO`, `NO_REALIZADO` e `INTERRUMPIDO` siguen en el contrato pero no se producen.
 - **El cupo de las franjas es una capacidad que Rumbo decide ofrecer, no se calcula con los vehículos reales** ([ADR-021](adr/ADR-021-capacidad-de-autoservicio.md)).
 

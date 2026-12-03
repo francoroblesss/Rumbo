@@ -1,0 +1,29 @@
+| Escalón (reservas/s) | Franjas | Logradas (req/s) | p50 (ms) | p95 (ms) | p99 (ms) | Errores (%) | SLO | Esperas por bloqueo | Tiempo esperando (ms) | Espera media (ms) | Esperando a la vez |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | :---: | ---: | ---: | ---: | ---: |
+| 10 | misma | 10,0 | 9,1 | 39,4 | 93,3 | 0,00 | sí | 25 | 345 | 13,8 | 0,0 |
+| 10 | distintas | 10,0 | 7,3 | 17,2 | 32,3 | 1,00 | sí | 0 | 0 | 0,0 | 0,0 |
+| 25 | misma | 25,0 | 6,8 | 37,7 | 76,2 | 0,00 | sí | 91 | 2320 | 25,5 | 0,1 |
+| 25 | distintas | 25,0 | 6,1 | 27,6 | 61,6 | 0,00 | sí | 68 | 1461 | 21,5 | 0,1 |
+| 50 | misma | 50,0 | 8,5 | 120,2 | 264,7 | 0,00 | sí | 504 | 30354 | 60,2 | 0,6 |
+| 50 | distintas | 50,0 | 7,9 | 113,1 | 339,6 | 0,00 | sí | 347 | 25332 | 73,0 | 0,6 |
+| 100 | misma | 99,8 | 105,8 | 843,6 | 1753,7 | 36,52 | no | 1750 | 310250 | 177,3 | 10,5 |
+| 100 | distintas | 100,0 | 76,7 | 625,1 | 990,9 | 6,00 | no | 1078 | 219034 | 203,2 | 10,2 |
+
+CPU (% de un núcleo, mediana de la meseta)
+
+| Escalón (reservas/s) | Franjas | operaciones | mysql | integracion-1 | integracion-2 |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 10 | misma | 9,7 | 6,8 | 4,3 | 5,4 |
+| 10 | distintas | 5,8 | 10,7 | 1,6 | 2,1 |
+| 25 | misma | 12,1 | 13,0 | 4,0 | 5,3 |
+| 25 | distintas | 12,1 | 14,8 | 3,4 | 3,6 |
+| 50 | misma | 21,1 | 22,8 | 5,3 | 7,1 |
+| 50 | distintas | 23,5 | 30,2 | 6,0 | 8,3 |
+| 100 | misma | 27,5 | 24,7 | 11,1 | 10,7 |
+| 100 | distintas | 49,3 | 49,9 | 17,8 | 16,4 |
+
+Franja 2026-12-03T10:00:00-03:00: traslados_reservados 0 → 5148 (+5148); reservas con 201: 5148; requests: 6242. Coinciden: no hubo sobrerreserva.
+   7 "msg":"cambió el estado del circuit breaker"
+1322 "msg":"no se pudo llamar a Operaciones"
+ 139 "msg":"reintento a Operaciones"
+ 135 pedidos con "estado_http":499 en Operaciones (abandonados por el timeout de 1 s de Integración)

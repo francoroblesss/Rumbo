@@ -31,8 +31,11 @@ muestrear_stats() {
   done
 }
 
+# Secreto interno (ADR-026): k6 lo manda como X-Rumbo-Interno; sin él Integración responde 401.
+SECRETO_INTERNO=$(grep -E '^SECRETO_INTERNO=' .env | head -1 | cut -d= -f2-)
+
 k6() {
-  docker run --rm --network "$RED" -v "$DIR_HOST:/scripts" "$IMAGEN_K6" run "$@"
+  docker run --rm --network "$RED" -v "$DIR_HOST:/scripts" "$IMAGEN_K6" run -e SECRETO_INTERNO="$SECRETO_INTERNO" "$@"
 }
 
 correr() {

@@ -5,11 +5,12 @@
 // Las reservas se reparten entre las franjas de los próximos 29 días. Para que el cupo no corte la
 // prueba, levantar el sistema con un cupo alto: FRANJA_CUPO_TRASLADOS=100000 docker compose up -d.
 // Se ataca al balanceador de Integración dentro de la red de Docker, con los headers de identidad
-// que pondría el gateway (su límite de 60 pedidos por minuto cortaría la prueba).
+// que pondría el gateway (su límite de 60 pedidos por minuto cortaría la prueba) y el secreto
+// interno (X-Rumbo-Interno, ADR-026): sin él Integración responde 401 y setup() no reserva nada.
 //
 // Uso (lo corre ejecutar.sh):
 //   docker run --rm --network rumbo_default -v "$PWD/pruebas/carga:/scripts" \
-//     grafana/k6:1.3.0 run /scripts/traslados.js -e ESCENARIO=A
+//     grafana/k6:1.3.0 run -e SECRETO_INTERNO=... /scripts/traslados.js -e ESCENARIO=A
 import http from 'k6/http';
 import { check } from 'k6';
 
@@ -23,6 +24,7 @@ const HEADERS = {
   'Content-Type': 'application/json',
   'X-Rumbo-Organizacion': 'org-almacenamiento',
   'X-Rumbo-Roles': 'sistema_externo',
+  'X-Rumbo-Interno': __ENV.SECRETO_INTERNO,
 };
 
 // Un escenario constant-arrival-rate por escalón, secuenciales con startTime. Cada uno lleva la

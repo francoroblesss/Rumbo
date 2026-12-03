@@ -1,0 +1,5 @@
+# Respuestas de Operaciones en los últimos 10 min (2026-12-01T00:12:31Z), por estado
+[]
+Logs de Operaciones con estado 499 (pedido abandonado) y 5xx en la corrida:
+  499: 0
+  5xx: 0

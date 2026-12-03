@@ -1,0 +1,73 @@
+2026-11-30T23:58:08Z inicio de k6 (9 min, 20 req/s de GET /traslados/{id}), Memcached prendido
+### 2026-11-30T23:59:08Z · min 1, Memcached prendido
+  consulta: histogram_quantile(0.95, sum by (le, resultado) (rate(rumbo_cache_lectura_duracion_segundos_seconds_bucket{cache="solicitudes"}[2m])))
+    (sin series)
+  consulta: sum by (resultado) (rate(rumbo_cache_operaciones_total{cache="solicitudes"}[2m]))
+    (sin series)
+
+### 2026-12-01T00:00:08Z · min 2, Memcached prendido
+  consulta: histogram_quantile(0.95, sum by (le, resultado) (rate(rumbo_cache_lectura_duracion_segundos_seconds_bucket{cache="solicitudes"}[2m])))
+    (sin series)
+  consulta: sum by (resultado) (rate(rumbo_cache_operaciones_total{cache="solicitudes"}[2m]))
+    {"resultado":"miss"} = 0.13333111114814752
+    {"resultado":"hit"} = 9.854628533968878
+
+### 2026-12-01T00:01:08Z · min 3, Memcached prendido (justo antes de apagarlo)
+  consulta: histogram_quantile(0.95, sum by (le, resultado) (rate(rumbo_cache_lectura_duracion_segundos_seconds_bucket{cache="solicitudes"}[2m])))
+    {"resultado":"miss"} = 0.009
+    {"resultado":"hit"} = 0.0009082352941176467
+  consulta: sum by (resultado) (rate(rumbo_cache_operaciones_total{cache="solicitudes"}[2m]))
+    {"resultado":"miss"} = 0.13333111114814752
+    {"resultado":"hit"} = 9.866502224962916
+
+2026-12-01T00:01:08Z MEMCACHED APAGADO: docker compose stop memcached
+### 2026-12-01T00:02:08Z · min 4, Memcached apagado
+  consulta: histogram_quantile(0.95, sum by (le, resultado) (rate(rumbo_cache_lectura_duracion_segundos_seconds_bucket{cache="solicitudes"}[2m])))
+    {"resultado":"miss"} = 0.0045625
+    {"resultado":"hit"} = 0.0008987113402061851
+  consulta: sum by (resultado) (rate(rumbo_cache_operaciones_total{cache="solicitudes"}[2m]))
+    {"resultado":"miss"} = 0.11667444496299754
+    {"resultado":"hit"} = 9.883992266151077
+
+### 2026-12-01T00:03:08Z · min 5, Memcached apagado
+  consulta: histogram_quantile(0.95, sum by (le, resultado) (rate(rumbo_cache_lectura_duracion_segundos_seconds_bucket{cache="solicitudes"}[2m])))
+    {"resultado":"hit"} = NaN
+    {"resultado":"miss"} = NaN
+  consulta: sum by (resultado) (rate(rumbo_cache_operaciones_total{cache="solicitudes"}[2m]))
+    {"resultado":"miss"} = 0
+    {"resultado":"hit"} = 0
+
+### 2026-12-01T00:04:08Z · min 6, Memcached apagado (justo antes de prenderlo)
+  consulta: histogram_quantile(0.95, sum by (le, resultado) (rate(rumbo_cache_lectura_duracion_segundos_seconds_bucket{cache="solicitudes"}[2m])))
+    {"resultado":"miss"} = NaN
+    {"resultado":"error"} = 0.24225473321858862
+    {"resultado":"hit"} = NaN
+  consulta: sum by (resultado) (rate(rumbo_cache_operaciones_total{cache="solicitudes"}[2m]))
+    (sin series)
+
+2026-12-01T00:04:09Z MEMCACHED PRENDIDO: docker compose start memcached
+### 2026-12-01T00:05:08Z · min 7, Memcached prendido otra vez
+  consulta: histogram_quantile(0.95, sum by (le, resultado) (rate(rumbo_cache_lectura_duracion_segundos_seconds_bucket{cache="solicitudes"}[2m])))
+    {"resultado":"hit"} = NaN
+    {"resultado":"miss"} = NaN
+    {"resultado":"error"} = 0.24225473321858862
+  consulta: sum by (resultado) (rate(rumbo_cache_operaciones_total{cache="solicitudes"}[2m]))
+    {"resultado":"miss"} = 0
+    {"resultado":"hit"} = 0
+    {"resultado":"error"} = 20.00016666944449
+
+### 2026-12-01T00:06:08Z · min 8, Memcached prendido otra vez
+  consulta: histogram_quantile(0.95, sum by (le, resultado) (rate(rumbo_cache_lectura_duracion_segundos_seconds_bucket{cache="solicitudes"}[2m])))
+    {"resultado":"hit"} = 0.0009550846227606023
+    {"resultado":"miss"} = 0.004374999479162326
+    {"resultado":"error"} = 0.24000000925932785
+  consulta: sum by (resultado) (rate(rumbo_cache_operaciones_total{cache="solicitudes"}[2m]))
+    (sin series)
+
+### 2026-12-01T00:07:08Z · min 9, Memcached prendido otra vez
+  consulta: histogram_quantile(0.95, sum by (le, resultado) (rate(rumbo_cache_lectura_duracion_segundos_seconds_bucket{cache="solicitudes"}[2m])))
+    (sin series)
+  consulta: sum by (resultado) (rate(rumbo_cache_operaciones_total{cache="solicitudes"}[2m]))
+    (sin series)
+
+2026-12-01T00:07:09Z fin de k6

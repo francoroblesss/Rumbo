@@ -1,0 +1,8 @@
+2026-11-30T23:58:08Z inicio de k6 (9 min, 20 req/s de GET /traslados/{id}), Memcached prendido
+2026-12-01T00:01:08Z MEMCACHED APAGADO: docker compose stop memcached
+ Container rumbo-memcached-1 Stopping 
+ Container rumbo-memcached-1 Stopped 
+2026-12-01T00:04:09Z MEMCACHED PRENDIDO: docker compose start memcached
+ Container rumbo-memcached-1 Starting 
+ Container rumbo-memcached-1 Started 
+2026-12-01T00:07:09Z fin de k6

@@ -1,0 +1,7 @@
+### 2026-12-03T19:23:45Z · al terminar k6
+  consulta: sum by (operacion) (increase(rumbo_reintentos_total{dependencia="operaciones"}[10m]))
+    {'operacion': 'reserva'} = 1.0026948217714273
+    {'operacion': 'disponibilidad'} = 0
+    {'operacion': 'cancelacion'} = 0
+  consulta: max(rumbo_circuito_estado{dependencia="operaciones"})
+    {} = 0

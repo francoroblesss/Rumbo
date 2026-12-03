@@ -54,7 +54,7 @@ func TestClienteMapeaLasRespuestas(t *testing.T) {
 	}
 	for _, c := range casos {
 		srv, _ := servidorQueResponde(t, c.estado, c.cuerpo)
-		vista, err := NewOperacionesClient(srv.URL).Reservar(context.Background(), "org-1", "clave-0001", models.PedidoTraslado{})
+		vista, err := NewOperacionesClient(srv.URL, TimeoutOperaciones).Reservar(context.Background(), "org-1", "clave-0001", models.PedidoTraslado{})
 		if !c.esperado(err) {
 			t.Fatalf("estado %d: error inesperado %v", c.estado, err)
 		}
@@ -72,7 +72,7 @@ func TestClienteDisponibilidad(t *testing.T) {
 	}))
 	defer srv.Close()
 	peso := 350.5
-	d, err := NewOperacionesClient(srv.URL).Disponibilidad(context.Background(), "2026-11-20", &peso)
+	d, err := NewOperacionesClient(srv.URL, TimeoutOperaciones).Disponibilidad(context.Background(), "2026-11-20", &peso)
 	if err != nil || len(d.Franjas) != 1 || !d.Franjas[0].Disponible {
 		t.Fatalf("d = %+v, err = %v", d, err)
 	}
@@ -97,7 +97,7 @@ func TestClienteEnviaHeadersYCuerpo(t *testing.T) {
 	defer srv.Close()
 
 	ctx := observabilidad.ConCorrelacion(context.Background(), "corr-1")
-	if _, err := NewOperacionesClient(srv.URL).Cancelar(ctx, "org-1", "clave-0001", "sol-1", "ya no hace falta"); err != nil {
+	if _, err := NewOperacionesClient(srv.URL, TimeoutOperaciones).Cancelar(ctx, "org-1", "clave-0001", "sol-1", "ya no hace falta"); err != nil {
 		t.Fatal(err)
 	}
 	if recibida.Method != http.MethodPost || recibida.URL.Path != "/internas/solicitudes/sol-1/cancelacion" {
@@ -117,7 +117,7 @@ func TestClienteEnviaHeadersYCuerpo(t *testing.T) {
 
 func TestBreakerSeAbreALasCincoFallasConsecutivas(t *testing.T) {
 	srv, llamadas := servidorQueResponde(t, http.StatusInternalServerError, map[string]string{})
-	cliente := NewOperacionesClient(srv.URL)
+	cliente := NewOperacionesClient(srv.URL, TimeoutOperaciones)
 	for i := 0; i < 5; i++ {
 		if _, err := cliente.Cancelar(context.Background(), "org-1", "clave-0001", "sol-1", "m"); !errors.Is(err, ErrNoDisponible) {
 			t.Fatalf("llamada %d: se esperaba ErrNoDisponible, se obtuvo %v", i+1, err)
@@ -133,7 +133,7 @@ func TestBreakerSeAbreALasCincoFallasConsecutivas(t *testing.T) {
 
 func TestUnConflictoNoCuentaComoFalla(t *testing.T) {
 	srv, llamadas := servidorQueResponde(t, http.StatusConflict, map[string]string{"codigo": "ESTADO_NO_PERMITE_OPERACION"})
-	cliente := NewOperacionesClient(srv.URL)
+	cliente := NewOperacionesClient(srv.URL, TimeoutOperaciones)
 	for i := 0; i < 8; i++ {
 		var c ErrRechazo
 		if _, err := cliente.Cancelar(context.Background(), "org-1", "clave-0001", "sol-1", "m"); !errors.As(err, &c) {
@@ -149,7 +149,7 @@ func TestErrorDeRedEsNoDisponible(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	url := srv.URL
 	srv.Close() // nadie escucha en esa dirección
-	if _, err := NewOperacionesClient(url).Cancelar(context.Background(), "org-1", "clave-0001", "sol-1", "m"); !errors.Is(err, ErrNoDisponible) {
+	if _, err := NewOperacionesClient(url, TimeoutOperaciones).Cancelar(context.Background(), "org-1", "clave-0001", "sol-1", "m"); !errors.Is(err, ErrNoDisponible) {
 		t.Fatalf("un error de red tiene que ser ErrNoDisponible: %v", err)
 	}
 }
@@ -190,7 +190,7 @@ func TestReintentaUn503YDespuesResponde(t *testing.T) {
 		responder(http.StatusServiceUnavailable, map[string]string{}),
 		responder(http.StatusCreated, models.VistaSolicitud{ID: "sol-1", Estado: "ACEPTADA", Version: 1}))
 	pedido := models.PedidoTraslado{Cosa: models.Cosa{Descripcion: "cajas", Cantidad: 2}}
-	vista, err := NewOperacionesClient(srv.URL).Reservar(context.Background(), "org-1", "clave-0001", pedido)
+	vista, err := NewOperacionesClient(srv.URL, TimeoutOperaciones).Reservar(context.Background(), "org-1", "clave-0001", pedido)
 	if err != nil || vista.ID != "sol-1" {
 		t.Fatalf("vista = %+v, err = %v", vista, err)
 	}
@@ -218,7 +218,7 @@ func TestReintentaUnaDisponibilidadQueTardaDemasiado(t *testing.T) {
 			}
 		},
 		responder(http.StatusOK, models.Disponibilidad{Fecha: "2026-11-20", Franjas: []models.FranjaDisponible{{Disponible: true}}}))
-	d, err := NewOperacionesClient(srv.URL).Disponibilidad(context.Background(), "2026-11-20", nil)
+	d, err := NewOperacionesClient(srv.URL, TimeoutOperaciones).Disponibilidad(context.Background(), "2026-11-20", nil)
 	if err != nil || len(d.Franjas) != 1 {
 		t.Fatalf("d = %+v, err = %v", d, err)
 	}
@@ -232,7 +232,7 @@ func TestReintentaUnaDisponibilidadQueTardaDemasiado(t *testing.T) {
 func TestAgotaLosTresIntentos(t *testing.T) {
 	srv, llamadas := servidorQueResponde(t, http.StatusServiceUnavailable, map[string]string{})
 	inicio := time.Now()
-	_, err := NewOperacionesClient(srv.URL).Reservar(context.Background(), "org-1", "clave-0001", models.PedidoTraslado{})
+	_, err := NewOperacionesClient(srv.URL, TimeoutOperaciones).Reservar(context.Background(), "org-1", "clave-0001", models.PedidoTraslado{})
 	duracion := time.Since(inicio)
 	if !errors.Is(err, ErrNoDisponible) {
 		t.Fatalf("se esperaba ErrNoDisponible, se obtuvo %v", err)
@@ -247,7 +247,7 @@ func TestAgotaLosTresIntentos(t *testing.T) {
 
 func TestNoReintentaUn4xx(t *testing.T) {
 	srv, llamadas := servidorQueResponde(t, http.StatusConflict, map[string]string{"codigo": "SIN_DISPONIBILIDAD"})
-	_, err := NewOperacionesClient(srv.URL).Reservar(context.Background(), "org-1", "clave-0001", models.PedidoTraslado{})
+	_, err := NewOperacionesClient(srv.URL, TimeoutOperaciones).Reservar(context.Background(), "org-1", "clave-0001", models.PedidoTraslado{})
 	var r ErrRechazo
 	if !errors.As(err, &r) {
 		t.Fatalf("se esperaba ErrRechazo, se obtuvo %v", err)
@@ -259,7 +259,7 @@ func TestNoReintentaUn4xx(t *testing.T) {
 
 func TestNoReintentaUn500(t *testing.T) {
 	srv, llamadas := servidorQueResponde(t, http.StatusInternalServerError, map[string]string{})
-	_, err := NewOperacionesClient(srv.URL).Reservar(context.Background(), "org-1", "clave-0001", models.PedidoTraslado{})
+	_, err := NewOperacionesClient(srv.URL, TimeoutOperaciones).Reservar(context.Background(), "org-1", "clave-0001", models.PedidoTraslado{})
 	if !errors.Is(err, ErrNoDisponible) {
 		t.Fatalf("se esperaba ErrNoDisponible, se obtuvo %v", err)
 	}
@@ -272,10 +272,60 @@ func TestNoReintentaConElContextoCancelado(t *testing.T) {
 	srv, llamadas := servidorQueResponde(t, http.StatusServiceUnavailable, map[string]string{})
 	ctx, cancelar := context.WithCancel(context.Background())
 	cancelar()
-	if _, err := NewOperacionesClient(srv.URL).Reservar(ctx, "org-1", "clave-0001", models.PedidoTraslado{}); err == nil {
+	if _, err := NewOperacionesClient(srv.URL, TimeoutOperaciones).Reservar(ctx, "org-1", "clave-0001", models.PedidoTraslado{}); err == nil {
 		t.Fatal("con el contexto cancelado se esperaba un error")
 	}
 	if n := llamadas.Load(); n > 1 {
 		t.Fatalf("con el contexto cancelado no se reintenta: llegaron %d pedidos", n)
+	}
+}
+
+// servidorLento responde 201 después de demora, o corta si el cliente ya se fue.
+func servidorLento(t *testing.T, demora time.Duration) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	var llamadas atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		llamadas.Add(1)
+		select {
+		case <-time.After(demora):
+		case <-r.Context().Done():
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(models.VistaSolicitud{ID: "sol-1"})
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &llamadas
+}
+
+// En la nube una reserva tarda más de 1 s (cada consulta a MySQL cruza internet): con un timeout
+// por intento mayor, configurado por entorno, entra en el primer intento (ADR-037).
+func TestUnaReservaLentaEntraConUnTimeoutMayor(t *testing.T) {
+	srv, llamadas := servidorLento(t, 1500*time.Millisecond)
+	vista, err := NewOperacionesClient(srv.URL, 2*time.Second).Reservar(context.Background(), "org-1", "clave-0001", models.PedidoTraslado{})
+	if err != nil || vista.ID != "sol-1" {
+		t.Fatalf("vista = %+v, err = %v", vista, err)
+	}
+	if n := llamadas.Load(); n != 1 {
+		t.Fatalf("se esperaba un solo pedido, llegaron %d", n)
+	}
+}
+
+// El tope de 4 s es el plazo de toda la llamada: con intentos de 3 s, el segundo intento solo usa
+// lo que queda y la llamada no se pasa de los 5 s del gateway (teórico 7, deadline restante).
+func TestElTopeCortaElIntentoEnCurso(t *testing.T) {
+	srv, llamadas := servidorLento(t, 10*time.Second)
+	inicio := time.Now()
+	_, err := NewOperacionesClient(srv.URL, 3*time.Second).Reservar(context.Background(), "org-1", "clave-0001", models.PedidoTraslado{})
+	duracion := time.Since(inicio)
+	if !errors.Is(err, ErrNoDisponible) {
+		t.Fatalf("se esperaba ErrNoDisponible, se obtuvo %v", err)
+	}
+	if duracion > TopeReintentos+300*time.Millisecond {
+		t.Fatalf("la llamada tiene que terminar en el tope de %s: tardó %s", TopeReintentos, duracion)
+	}
+	if n := llamadas.Load(); n != 2 {
+		t.Fatalf("se esperaban 2 intentos (3 s y lo que queda del tope), llegaron %d", n)
 	}
 }

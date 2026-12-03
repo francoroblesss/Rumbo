@@ -46,11 +46,11 @@ func (e ErrRechazo) Error() string {
 
 // Política de reintento hacia Operaciones (ADR-035, interfaces-internas §4.1).
 const (
-	TimeoutOperaciones     = 1 * time.Second        // por intento
+	TimeoutOperaciones     = 1 * time.Second        // por intento, por defecto (en la nube se configura más, ADR-037)
 	IntentosOperaciones    = 3                      // 1 + 2 reintentos
 	EsperaInicialReintento = 200 * time.Millisecond // después ×2, con ±50 % de jitter
 	EsperaMaximaReintento  = 1 * time.Second
-	TopeReintentos         = 4 * time.Second // debajo del deadline de 5 s del gateway y de NGINX
+	TopeReintentos         = 4 * time.Second // plazo de toda la llamada, debajo de los 5 s del gateway y de NGINX
 )
 
 // errorServidor es una respuesta 5xx de Operaciones: cuenta como falla para el breaker.
@@ -90,11 +90,12 @@ type operacionesHTTP struct {
 	reintentos metric.Int64Counter
 }
 
-// NewOperacionesClient crea el cliente con timeout de 1 s por intento, circuit breaker (ADR-008)
-// y hasta 3 intentos con backoff exponencial y jitter ante fallas transitorias (ADR-035): es la
-// capa inmediatamente superior a Operaciones, así que el reintento es suyo (teórico 7). Los POST
-// repiten la misma Idempotency-Key, así que reintentarlos no duplica la reserva ni la cancelación.
-func NewOperacionesClient(baseURL string) OperacionesClient {
+// NewOperacionesClient crea el cliente con timeoutIntento por intento (TimeoutOperaciones por
+// defecto; en la nube, más, ADR-037), circuit breaker (ADR-008) y hasta 3 intentos con backoff
+// exponencial y jitter ante fallas transitorias (ADR-035): es la capa inmediatamente superior a
+// Operaciones, así que el reintento es suyo (teórico 7). Los POST repiten la misma Idempotency-Key,
+// así que reintentarlos no duplica la reserva ni la cancelación.
+func NewOperacionesClient(baseURL string, timeoutIntento time.Duration) OperacionesClient {
 	breaker := gobreaker.NewCircuitBreaker[*http.Response](gobreaker.Settings{
 		Name:        "operaciones",
 		MaxRequests: 1,                // en semiabierto deja pasar una llamada de prueba
@@ -117,7 +118,7 @@ func NewOperacionesClient(baseURL string) OperacionesClient {
 		reintentos.Add(context.Background(), 0, metric.WithAttributes(
 			attribute.String("dependencia", "operaciones"), attribute.String("operacion", operacion)))
 	}
-	return &operacionesHTTP{baseURL: baseURL, http: observabilidad.ClienteInterno(TimeoutOperaciones), breaker: breaker,
+	return &operacionesHTTP{baseURL: baseURL, http: observabilidad.ClienteInterno(timeoutIntento), breaker: breaker,
 		reintentos: reintentos}
 }
 
@@ -147,6 +148,11 @@ func (c *operacionesHTTP) Cancelar(ctx context.Context, org, claveIdem, id, moti
 // llamar hace la request a través del breaker, la reintenta ante fallas transitorias (ADR-035) y
 // decodifica la respuesta 2xx en destino.
 func (c *operacionesHTTP) llamar(ctx context.Context, operacion, metodo, ruta, org, claveIdem string, cuerpo, destino any) error {
+	// El tope es el plazo de toda la llamada, no solo el límite para empezar otro intento: cada
+	// intento usa lo que queda (teórico 7, propagar el deadline restante). Con intentos de 1 s nunca
+	// se alcanza; con intentos más largos (la nube, ADR-037) evita pasarse de los 5 s del gateway.
+	ctx, cancelar := context.WithTimeout(ctx, TopeReintentos)
+	defer cancelar()
 	var crudo []byte
 	if cuerpo != nil {
 		var err error

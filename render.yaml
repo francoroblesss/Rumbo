@@ -92,6 +92,8 @@ services:
         sync: false
       - key: OPERACIONES_URL
         sync: false
+      - key: OPERACIONES_TIMEOUT_INTENTO # en local, 1 s (ADR-035); en la nube la reserva tarda más (ADR-037)
+        value: 3s
       - key: SECRETO_INTERNO
         sync: false
       # Sin MEMCACHED_ADDR: sin caché en la nube, lee de MongoDB (ADR-007, ADR-026).

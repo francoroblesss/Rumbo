@@ -1,7 +1,7 @@
 # ADR-035 — Integración reintenta sus llamadas a Operaciones (reemplaza parcialmente a ADR-004 y ADR-008)
 
 - **Fecha:** 23/11/2026
-- **Estado:** aceptada
+- **Estado:** aceptada — el timeout de 1 s por intento queda como valor por defecto y se configura por entorno (3 s en Render), y el tope de 4 s pasa a ser el plazo de toda la llamada: **reemplazada parcialmente por [ADR-037](ADR-037-timeout-por-entorno.md)**. El resto sigue vigente.
 - **Reemplaza parcialmente a:** [ADR-004](ADR-004-comunicacion-entre-servicios.md), en la fila "Integración de carga → Operaciones" (2 s, sin reintento) y en la regla "las escrituras no se reintentan dentro del sistema" para esa llamada; y a [ADR-008](ADR-008-resiliencia.md), en el "No reintenta" del breaker de Integración → Operaciones. El breaker, el `503` con `Retry-After` y el reintento del consumidor con su `Idempotency-Key` siguen vigentes (con ADR-021).
 
 ## Contexto

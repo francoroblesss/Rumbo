@@ -95,11 +95,6 @@ type operacionesHTTP struct {
 // capa inmediatamente superior a Operaciones, así que el reintento es suyo (teórico 7). Los POST
 // repiten la misma Idempotency-Key, así que reintentarlos no duplica la reserva ni la cancelación.
 func NewOperacionesClient(baseURL string) OperacionesClient {
-	estado, _ := observabilidad.Medidor().Int64Gauge("rumbo_circuito_estado",
-		metric.WithDescription("Estado del circuit breaker: 0 cerrado, 1 semiabierto, 2 abierto"))
-	atributos := metric.WithAttributes(attribute.String("dependencia", "operaciones"))
-	estado.Record(context.Background(), int64(gobreaker.StateClosed), atributos)
-
 	breaker := gobreaker.NewCircuitBreaker[*http.Response](gobreaker.Settings{
 		Name:        "operaciones",
 		MaxRequests: 1,                // en semiabierto deja pasar una llamada de prueba
@@ -109,12 +104,11 @@ func NewOperacionesClient(baseURL string) OperacionesClient {
 			return c.ConsecutiveFailures >= 5 || (c.Requests >= 10 && c.TotalFailures*2 >= c.Requests)
 		},
 		OnStateChange: func(nombre string, desde, hacia gobreaker.State) {
-			// Los valores de gobreaker.State coinciden con los del gauge: 0, 1 y 2.
-			estado.Record(context.Background(), int64(hacia), atributos)
 			slog.Warn("cambió el estado del circuit breaker", slog.String("dependencia", nombre),
 				slog.String("desde", desde.String()), slog.String("hacia", hacia.String()))
 		},
 	})
+	observabilidad.EstadoCircuito("operaciones", breaker.State)
 	reintentos, _ := observabilidad.Medidor().Int64Counter("rumbo_reintentos_total",
 		metric.WithDescription("Reintentos de llamadas salientes, por dependencia y operación"))
 	// Cada serie arranca en 0: si naciera con el primer reintento, Prometheus no tendría una

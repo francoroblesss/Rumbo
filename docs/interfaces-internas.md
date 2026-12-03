@@ -68,7 +68,7 @@ Los `codigo` del contrato público son los de [`contracts/README.md`](contracts/
 ## 4. Endpoints internos (no pasan por el gateway público)
 
 ### 4.1 Operaciones — usados por Integración de carga (capacidad publicada, ADR-021)
-Base: `OPERACIONES_URL` (en Docker, `http://operaciones:8082`). Headers: `X-Correlation-ID` y `traceparent` (los agrega `comun/observabilidad`); en los `POST`, además, `X-Rumbo-Organizacion` e `Idempotency-Key` (**la misma que mandó el consumidor externo**). Timeout del cliente: **1 s por intento**, hasta **3 intentos** con backoff exponencial y jitter (200 ms, ×2, ±50 %, tope total de **4 s**) ante error de red, timeout, `502`, `503` o `504`, y circuit breaker; un `4xx`, un `500` o el breaker abierto no se reintentan. Los `POST` repiten la **misma** `Idempotency-Key` en cada intento ([ADR-035](adr/ADR-035-reintento-integracion-operaciones.md)).
+Base: `OPERACIONES_URL` (en Docker, `http://operaciones:8082`). Headers: `X-Correlation-ID` y `traceparent` (los agrega `comun/observabilidad`); en los `POST`, además, `X-Rumbo-Organizacion` e `Idempotency-Key` (**la misma que mandó el consumidor externo**). Timeout del cliente: **1 s por intento** (`OPERACIONES_TIMEOUT_INTENTO`; en Render, 3 s, [ADR-037](adr/ADR-037-timeout-por-entorno.md)), hasta **3 intentos** con backoff exponencial y jitter (200 ms, ×2, ±50 %, tope total de **4 s**, que es el plazo de toda la llamada: cada intento usa lo que queda) ante error de red, timeout, `502`, `503` o `504`, y circuit breaker; un `4xx`, un `500` o el breaker abierto no se reintentan. Los `POST` repiten la **misma** `Idempotency-Key` en cada intento ([ADR-035](adr/ADR-035-reintento-integracion-operaciones.md)).
 
 | Método y ruta | Cuerpo | Respuesta |
 | --- | --- | --- |

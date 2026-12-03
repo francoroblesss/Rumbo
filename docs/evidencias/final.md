@@ -33,7 +33,9 @@ Qué cambió desde la Presentación Grupal (tag `presentacion`) y dónde está l
 | Evidencia de una caída controlada como ensayo y su informe | [`POSTMORTEM.md`](../POSTMORTEM.md) y [`postmortem/`](postmortem/) | — |
 
 ## 3. Para verificar antes del final
-- **La nube:** desde el 20/11/2026 los servicios de Render están suspendidos (`503` con `x-render-routing: suspend`; verificado de nuevo el 23/11). Es la cuota de 750 h por mes del plan gratuito que anticipaba ADR-030, y Render la renueva al empezar el mes. Comprobar el 1/12 o el 2/12: `curl -i https://rumbo-gateway.onrender.com/salud`. Si vuelve, despertarla antes del examen con `infra/render/despertar.sh`.
+- **La nube:** del 20/11 al 30/11/2026 los servicios de Render estuvieron suspendidos (`503` con `x-render-routing: suspend`): la cuota de 750 h por mes del plan gratuito que anticipaba ADR-030. **Volvió con la renovación de diciembre** (03/12: los cuatro `/salud` en `200`, 156 h usadas de 750).
+  - Al probarla con Postman, el token y la disponibilidad andaban pero **toda reserva daba `503`**: el timeout de 1 s por intento de ADR-035 no alcanza en la nube, donde cada consulta de Operaciones a MySQL (Aiven) cruza internet (intentos cortados a los 914–984 ms en los logs de Render). Se corrigió con [ADR-037](../adr/ADR-037-timeout-por-entorno.md): 3 s por intento en Render y el tope de 4 s como plazo de toda la llamada.
+  - Antes del examen: despertarla con `infra/render/despertar.sh` y tirar la colección de Postman (token, disponibilidad, reserva dos veces con la misma clave).
 - ~~Los arreglos de ADR-036 con el sistema levantado~~ **Medidos el 30/11** ([`verificacion-final/`](verificacion-final/README.md)):
   - arranque con volúmenes nuevos: 0 logs descartados;
   - Memcached caído: p95 de 105 ms del lado del cliente (antes, 204 ms). El panel 16 sigue mostrando ~242 ms por la interpolación del histograma, que no tiene límites entre 0,1 y 0,25 s;

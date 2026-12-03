@@ -37,4 +37,4 @@ Qué cambió desde la Presentación Grupal (tag `presentacion`) y dónde está l
 - ~~Los arreglos de ADR-036 con el sistema levantado~~ **Medidos el 30/11** ([`verificacion-final/`](verificacion-final/README.md)):
   - arranque con volúmenes nuevos: 0 logs descartados;
   - Memcached caído: p95 de 105 ms del lado del cliente (antes, 204 ms). El panel 16 sigue mostrando ~242 ms por la interpolación del histograma, que no tiene límites entre 0,1 y 0,25 s;
-  - congelamientos de Operaciones: 0 errores, 0 `5xx` de Operaciones y 0 reservas duplicadas.
+  - congelamientos de Operaciones: 0 errores, 0 `5xx` de Operaciones y 0 reservas duplicadas. En la corrida del 03/12 una pausa cayó con una reserva en curso: Integración la reintentó y Operaciones registró el intento abandonado como `499` (`WARN`), no como `503`.

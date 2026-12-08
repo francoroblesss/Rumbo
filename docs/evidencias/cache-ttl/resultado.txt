@@ -1,0 +1,19 @@
+2026-12-08T13:18:57Z === TTL 60s: recreo Integración con CACHE_TTL_SOLICITUDES=60s y reinicio Memcached
+2026-12-08T13:20:21Z antes: {}
+2026-12-08T13:20:21Z k6 contra http://integracion-1:8085 (integracion-1): 20 traslados, cada uno cada 2 a 5 min, durante 15m
+2026-12-08T13:35:23Z fin de k6 (salida en k6-ttl-60s.txt)
+2026-12-08T13:36:39Z después: {"{\"__name__\":\"rumbo_cache_operaciones_total\",\"cache\":\"solicitudes\",\"instance\":\"integracion-1\",\"job\":\"integracion\",\"resultado\":\"miss\",\"service_instance_id\":\"integracion-1\",\"service_name\":\"integracion\"}":88}
+TTL 60s → hits 0, misses 88, errores 0, hit rate 0.0 %
+2026-12-08T13:36:39Z === TTL 10m: recreo Integración con CACHE_TTL_SOLICITUDES=10m y reinicio Memcached
+2026-12-08T13:38:03Z antes: {"{\"__name__\":\"rumbo_cache_operaciones_total\",\"cache\":\"solicitudes\",\"instance\":\"integracion-1\",\"job\":\"integracion\",\"resultado\":\"miss\",\"service_instance_id\":\"integracion-1\",\"service_name\":\"integracion\"}":88}
+2026-12-08T13:38:03Z k6 contra http://integracion-1:8085 (integracion-1): 20 traslados, cada uno cada 2 a 5 min, durante 15m
+2026-12-08T13:53:05Z fin de k6 (salida en k6-ttl-10m.txt)
+2026-12-08T13:54:21Z después: {"{\"__name__\":\"rumbo_cache_operaciones_total\",\"cache\":\"solicitudes\",\"instance\":\"integracion-1\",\"job\":\"integracion\",\"resultado\":\"miss\",\"service_instance_id\":\"integracion-1\",\"service_name\":\"integracion\"}":29,"{\"__name__\":\"rumbo_cache_operaciones_total\",\"cache\":\"solicitudes\",\"instance\":\"integracion-1\",\"job\":\"integracion\",\"resultado\":\"hit\",\"service_instance_id\":\"integracion-1\",\"service_name\":\"integracion\"}":59}
+TTL 10m → hits 59, misses -59, errores 0, hit rate 0 %
+2026-12-08T13:54:21Z vuelvo Integración al TTL por defecto
+
+# Corrección (08/12/2026): la línea "TTL 10m" de arriba resta la serie del proceso anterior a la
+# recreación (88 misses), que Prometheus seguía mostrando con las mismas etiquetas. A las 13:38:03,
+# last_over_time(rumbo_cache_operaciones_total{cache="solicitudes"}[70s]) no devuelve series, así que
+# "antes" es vacío y el resultado correcto es:
+TTL 10m → hits 59, misses 29, errores 0, hit rate 67.0 %

@@ -69,8 +69,10 @@ Mide si la caché sirve con el ritmo real de consulta: quien reservó mira su tr
 # Con la observabilidad activa en .env y cupo alto (setup reserva 20 traslados por corrida).
 FRANJA_CUPO_TRASLADOS=100000 docker compose up --build -d --wait
 bash pruebas/carga/cache-ttl.sh   # ~55 min (dos corridas de 25 min)
+# Versión corta (la que se corrió para el final, por memoria): una réplica, 15 min por corrida.
+REPLICAS=integracion-1 DURACION=15m bash pruebas/carga/cache-ttl.sh   # ~37 min
 ```
 
 - **Cada corrida** recrea `integracion-1` e `integracion-2` con `CACHE_TTL_SOLICITUDES=<ttl>` y reinicia Memcached, así las dos arrancan con la caché vacía. Al final deja el TTL por defecto.
-- **El hit rate** sale de la diferencia de `rumbo_cache_operaciones_total{cache="solicitudes"}` antes y después, **serie por serie**: la serie de la réplica anterior, que Prometheus todavía muestra unos minutos, no cuenta. Se espera 75 s después de k6 porque las métricas se exportan cada 60 s.
+- **El hit rate** sale de la diferencia de `rumbo_cache_operaciones_total{cache="solicitudes"}` antes y después, **serie por serie** y solo con las series que tienen una muestra en los últimos 70 s (`last_over_time(...[70s])`): la del proceso anterior a la recreación, que tiene las mismas etiquetas y Prometheus todavía muestra unos minutos, no cuenta. Se espera 75 s después de k6 porque las métricas se exportan cada 60 s.
 - Para otros ritmos: `TTLS`, `DURACION` (del script) y `INTERVALO_MIN`, `INTERVALO_MAX` (de k6, en segundos).

@@ -33,6 +33,10 @@ const CancelacionAprobada EstadoCancelacion = "APROBADA"
 type EstadoTraslado string
 
 const (
+	// TrasladoPendiente: reservado, con la franja tomada, pero el evento de la reserva todavía no
+	// salió del outbox: el resto del sistema no se enteró (R-48, ADR-039). Pasa a PROGRAMADO cuando
+	// el broker confirma ese evento. No confundir con PENDIENTE_HORARIO de la vuelta (dominio §10).
+	TrasladoPendiente  EstadoTraslado = "PENDIENTE"
 	TrasladoProgramado EstadoTraslado = "PROGRAMADO"
 	TrasladoEnCurso    EstadoTraslado = "EN_CURSO"
 	TrasladoCompletado EstadoTraslado = "COMPLETADO"

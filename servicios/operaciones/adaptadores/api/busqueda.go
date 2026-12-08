@@ -61,7 +61,7 @@ func (h *HandlerBusqueda) buscar(c *gin.Context) {
 	})
 	if errors.Is(err, dominio.ErrDatosInvalidos) {
 		datosInvalidos(c, "estado, desde, hasta, orden, pagina o tamanio",
-			"estado PROGRAMADO, EN_CURSO, COMPLETADO o CANCELADO; desde y hasta AAAA-MM-DD; orden fecha o relevancia; pagina desde 1; tamanio de 1 a 100")
+			"estado PENDIENTE, PROGRAMADO, EN_CURSO, COMPLETADO o CANCELADO; desde y hasta AAAA-MM-DD; orden fecha o relevancia; pagina desde 1; tamanio de 1 a 100")
 		return
 	}
 	if err != nil {

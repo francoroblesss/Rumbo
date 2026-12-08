@@ -7,7 +7,8 @@ Para reservar hacen falta **`cosa`, `origen`, `destino` y `franja_inicio`**. La 
 ## Versión vigente
 | Versión | Contrato | Base URL | Estado |
 | --- | --- | --- | --- |
-| **4.0.1** | [`traslados.yaml`](traslados.yaml) (OpenAPI 3.1) | Rutas sin versión (`/disponibilidad`, `/traslados`, `/auth/token`) · mock local: `http://localhost:4010` · producción: **`https://rumbo-gateway.onrender.com`** (ver [Arranque en frío](#arranque-en-frío)) | **Vigente** |
+| **5.0.0** | [`traslados.yaml`](traslados.yaml) (OpenAPI 3.1) | Rutas sin versión (`/disponibilidad`, `/traslados`, `/auth/token`) · mock local: `http://localhost:4010` · producción: **`https://rumbo-gateway.onrender.com`** (ver [Arranque en frío](#arranque-en-frío)) | **Vigente** |
+| 4.0.1 | [`traslados-v4.yaml`](traslados-v4.yaml) | Rutas sin versión | Reemplazada por 5.0.0 (ADR-039): la reserva respondía `PROGRAMADO` aunque el resto de Rumbo no se hubiera enterado |
 | 3.0.0 | [`traslados-v3.yaml`](traslados-v3.yaml) | Rutas sin versión | Reemplazada por 4.0.0 (ADR-021): tenía revisión del operador y contrapropuesta. Solo se usó contra el mock |
 | 2.1.0 | [`traslados-v2.yaml`](traslados-v2.yaml) | `/v2` | Reemplazada por 3.0.0; nunca tuvo consumidores |
 | 1.0.0 | [`solicitudes-carga-v1.yaml`](solicitudes-carga-v1.yaml) | `/v1` | Reemplazada por 2.0.0; nunca tuvo consumidores ni se implementó |
@@ -18,7 +19,7 @@ Para reservar hacen falta **`cosa`, `origen`, `destino` y `franja_inicio`**. La 
 ```
 1. POST /auth/token                                  → token (Bearer, 1 h)
 2. GET  /disponibilidad?fecha=2026-11-20&peso_kg=350 → franjas con lugar
-3. POST /traslados  (Idempotency-Key)                → 201 PROGRAMADO        (reservado: es un compromiso)
+3. POST /traslados  (Idempotency-Key)                → 201 PENDIENTE         (reservado: es un compromiso; pasa solo a PROGRAMADO)
                                                      → 409 SIN_DISPONIBILIDAD (elegir otra franja, clave nueva)
 4. Seguir el avance, cada ≥ 60 s:
      GET /traslados?actualizado_desde=<último actualizado_en procesado>   (o GET /traslados/{id})
@@ -30,7 +31,7 @@ Para reservar hacen falta **`cosa`, `origen`, `destino` y `franja_inicio`**. La 
 | --- | --- | --- |
 | Obtener token | `POST /auth/token` | `200` con `access_token`, `token_type`, `expira_en_segundos` |
 | Consultar disponibilidad | `GET /disponibilidad?fecha=&peso_kg=` | `200` con las franjas de la fecha que todavía se pueden reservar |
-| Reservar un traslado | `POST /traslados` | `201` con el traslado `PROGRAMADO` y header `Location`, o `409 SIN_DISPONIBILIDAD` |
+| Reservar un traslado | `POST /traslados` | `201` con el traslado `PENDIENTE` y header `Location`, o `409 SIN_DISPONIBILIDAD` |
 | Consultar un traslado | `GET /traslados/{id}` | `200` con el traslado |
 | Listar / seguir cambios | `GET /traslados?actualizado_desde=&estado=&pagina=&tamanio=` | `200` paginado, ordenado por `actualizado_en` ascendente |
 | Cancelar | `POST /traslados/{id}/cancelacion` | `200` con el traslado `CANCELADO` |
@@ -59,7 +60,8 @@ Para reservar hacen falta **`cosa`, `origen`, `destino` y `franja_inicio`**. La 
 ## Estados del traslado (`estado`)
 | Estado | Significado | ¿Final? |
 | --- | --- | --- |
-| `PROGRAMADO` | Reservado: Rumbo se comprometió a la franja | no |
+| `PENDIENTE` | Reservado (la franja ya está tomada), pero el resto de Rumbo todavía no se enteró. Pasa solo a `PROGRAMADO`, normalmente en menos de un segundo; si Rumbo tiene un problema interno, puede tardar más, pero la reserva no se pierde. Se puede cancelar | no |
+| `PROGRAMADO` | Reservado: Rumbo se comprometió a la franja y ya lo está planificando | no |
 | `ASIGNADO` | Ya tiene chofer y vehículo. No se produce en esta versión (ADR-024) | no |
 | `EN_CURSO` | El traslado salió (en esta versión lo marca el operador) | no |
 | `COMPLETADO` | La cosa llegó al destino | sí |
@@ -72,8 +74,8 @@ Un retraso se informa en `demora_minutos`; no es un estado.
 ## Cancelación
 | Momento | Resultado |
 | --- | --- |
-| `PROGRAMADO` o `ASIGNADO`, con **24 h o más** antes del fin de la franja | `200`, traslado `CANCELADO`, `cancelacion.tardia = false` |
-| `PROGRAMADO` o `ASIGNADO`, con **menos de 24 h** | `200`, traslado `CANCELADO`, `cancelacion.tardia = true` (se aplica igual; Rumbo lo registra para su operación) |
+| `PENDIENTE`, `PROGRAMADO` o `ASIGNADO`, con **24 h o más** antes del fin de la franja | `200`, traslado `CANCELADO`, `cancelacion.tardia = false` |
+| `PENDIENTE`, `PROGRAMADO` o `ASIGNADO`, con **menos de 24 h** | `200`, traslado `CANCELADO`, `cancelacion.tardia = true` (se aplica igual; Rumbo lo registra para su operación) |
 | `EN_CURSO` o terminado | `409 ESTADO_NO_PERMITE_OPERACION` |
 
 Cancelar libera el lugar de la franja. El contrato no permite modificar una reserva: para cambiar datos o franja, cancelar y reservar de nuevo.
@@ -189,7 +191,7 @@ curl -X POST http://localhost:4010/traslados/sol-7f3a9c/cancelacion \
   -H 'Content-Type: application/json' -d '{"motivo": "La mercadería se despachó por otro medio."}'
 ```
 
-El contrato incluye ejemplos de respuesta para cada caso: programado, completado, no realizado, cancelado (tardía), franja sin lugar y los errores de regla de negocio.
+El contrato incluye ejemplos de respuesta para cada caso: pendiente, programado, completado, no realizado, cancelado (tardía), franja sin lugar y los errores de regla de negocio.
 
 ## Mock para probar la integración
 El mock se genera directamente del contrato con [Prism](https://github.com/stoplightio/prism), así que siempre coincide con él. Requiere Node.js:
@@ -198,13 +200,14 @@ npx @stoplight/prism-cli mock docs/contracts/traslados.yaml -p 4010
 ```
 - **Valida cada pedido** contra el contrato: si falta un dato obligatorio responde `422 DATOS_INVALIDOS`, y sin `Authorization` responde `401`.
 - Devuelve los ejemplos del contrato. Para elegir uno, usar el header `Prefer`:
-  - `Prefer: example=completado` (también `programado`, `noRealizado`, `cancelado`);
+  - `Prefer: example=completado` (también `pendiente`, `programado`, `noRealizado`, `cancelado`);
   - `Prefer: code=409` (franja sin lugar) o `Prefer: code=422` para forzar un error.
 - **No guarda estado**: una reserva creada no avanza sola ni descuenta cupo. Para probar el ciclo completo, usar los ejemplos de cada estado.
 
 ## Historial de versiones
 | Versión | Fecha | Cambios | Compatible con la anterior |
 | --- | --- | --- | --- |
+| 5.0.0 | 2026-12-07 | **Nuevo estado `PENDIENTE`** (ADR-039, R-48): la reserva responde `201` con el traslado `PENDIENTE`, que pasa solo a `PROGRAMADO` cuando el resto de Rumbo se enteró (normalmente en menos de un segundo; con un problema interno, cuando se resuelve). Se puede cancelar igual que `PROGRAMADO`. Pedido de los profesores en el examen final | **No** (versión mayor): agregar un estado es incompatible según la política de ADR-019 (un consumidor con el enum cerrado fallaría). Migración coordinada con el grupo consumidor: se les avisa, se actualiza el mock y la versión 4.0.1 queda en `traslados-v4.yaml` |
 | 4.0.1 | 2026-11-07 | Aclaración de los estados que no se producen; sin cambios de forma (ADR-024): `ASIGNADO`, `NO_REALIZADO` e `INTERRUMPIDO` siguen en el enum pero no se producen en esta versión, y `EN_CURSO` lo marca el operador | **Sí** (versión de parche) |
 | 4.0.0 | 2026-10-28 | **Capacidad de autoservicio: reservar una franja** (ADR-021). Nuevo `GET /disponibilidad`. `POST /traslados` exige `franja_inicio` (ya no `hora_llegada_solicitada` ni `tolerancia_minutos`) y responde `201` con el traslado `PROGRAMADO` o `409 SIN_DISPONIBILIDAD` (código nuevo). El recurso que se informa es el traslado (`TrasladoReservado`: `estado` del traslado, `franja`, `cancelacion.tardia`). Se eliminan `RECIBIDA`, `CONTRAPROPUESTA`, `RECHAZADA`, `RECHAZADA_POR_CLIENTE`, `CANCELADA`, `POST /traslados/{id}/respuesta-contrapropuesta`, `CONTRAPROPUESTA_VENCIDA` y la cancelación `PENDIENTE_APROBACION`: la cancelación se aplica en el momento | **No** (versión mayor). El consumidor solo usaba el mock: se le avisa y se actualiza el mock |
 | 3.0.0 | 2026-10-16 | **Las rutas dejan de llevar versión:** `/v2/traslados` → `/traslados` y `/v2/auth/token` → `/auth/token`. Cuerpos, estados, errores, autenticación e idempotencia no cambian (ADR-019) | **No** (cambian las rutas). Sin consumidores todavía: no hubo migración |

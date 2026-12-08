@@ -14,7 +14,7 @@ Rumbo presta servicios de traslado a organizaciones (clínicas, colegios, empres
 ## Flujo principal
 El dominio completo (solicitudes, planificación de recorridos, asignación de chofer y vehículo, ejecución, incidentes y preliquidación) está en [`SPEC.md`](SPEC.md). Para la **Presentación Grupal** se implementó el flujo de las **reservas de franjas** ([ADR-024](docs/adr/ADR-024-alcance-de-la-presentacion.md)), y para la **Defensa Individual (examen final)** se sumaron los cambios pedidos en su devolución ([ADR-033](docs/adr/ADR-033-busqueda-todas-las-palabras.md) a [ADR-036](docs/adr/ADR-036-ajustes-de-observabilidad-para-el-final.md), resumen en [`docs/evidencias/final.md`](docs/evidencias/final.md)):
 
-1. Un **sistema externo** (el de gestión de almacenamiento, de otro grupo) consulta las franjas con lugar y **reserva el traslado** de una cosa desde un origen hasta un destino, por API y con respuesta inmediata, con el contrato publicado en [`docs/contracts/`](docs/contracts/README.md) (versión vigente: 4.0.1; las rutas no llevan versión, ADR-019).
+1. Un **sistema externo** (el de gestión de almacenamiento, de otro grupo) consulta las franjas con lugar y **reserva el traslado** de una cosa desde un origen hasta un destino, por API y con respuesta inmediata, con el contrato publicado en [`docs/contracts/`](docs/contracts/README.md) (versión vigente: 5.0.0; las rutas no llevan versión, ADR-019).
 2. Si el traslado va o viene del aeropuerto, Rumbo revisa el **clima** con el servicio de otro grupo y marca una alerta si no es operable ([ADR-025](docs/adr/ADR-025-clima-en-las-reservas.md)). Las condiciones actuales del aeropuerto también se ven en la web ([ADR-034](docs/adr/ADR-034-clima-visible-en-la-web.md)).
    Si Operaciones corta por un momento, Integración reintenta la reserva con la misma `Idempotency-Key` y el sistema externo no se entera ([ADR-035](docs/adr/ADR-035-reintento-integracion-operaciones.md)).
 3. El **operador** ve en la web las franjas con su ocupación y los traslados reservados, y los avanza: `EN_CURSO` → `COMPLETADO`.
@@ -69,7 +69,7 @@ render.yaml       despliegue de la capacidad publicada en Render (ADR-026)
 ```
 
 ## Parte desplegada
-**URL pública del API Gateway: https://rumbo-gateway.onrender.com** (capacidad publicada "Reservar traslado", contrato [4.0.1](docs/contracts/README.md)). Costo: USD 0, todo en planes gratuitos.
+**URL pública del API Gateway: https://rumbo-gateway.onrender.com** (capacidad publicada "Reservar traslado", contrato [5.0.0](docs/contracts/README.md)). Costo: USD 0, todo en planes gratuitos.
 
 Se despliega en **Render**, plan gratuito, con el Blueprint [`render.yaml`](render.yaml) ([ADR-026](docs/adr/ADR-026-despliegue-en-render.md), que reemplaza parcialmente a [ADR-018](docs/adr/ADR-018-despliegue-en-la-nube.md)). Render vuelve a desplegar solo con cada merge a `main`.
 

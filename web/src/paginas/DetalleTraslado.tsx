@@ -44,7 +44,13 @@ export function DetalleTraslado() {
   const { id = '' } = useParams()
   const { perfil } = useSesion()
   const clienteConsultas = useQueryClient()
-  const solicitud = useQuery({ queryKey: ['solicitud', id], queryFn: () => obtenerSolicitud(id) })
+  // Mientras el traslado está PENDIENTE se vuelve a pedir cada 2 s: el paso a PROGRAMADO no genera
+  // un aviso (R-48), así que no llega por el stream de avisos.
+  const solicitud = useQuery({
+    queryKey: ['solicitud', id],
+    queryFn: () => obtenerSolicitud(id),
+    refetchInterval: (consulta) => (consulta.state.data?.traslado?.estado === 'PENDIENTE' ? 2000 : false),
+  })
 
   // Tras una escritura: se guarda la vista que devolvió la API y se refrescan los listados.
   function actualizar(vista: VistaSolicitud) {
@@ -149,7 +155,7 @@ export function DetalleTraslado() {
             Marcar completado
           </Button>
         )}
-        {t?.estado === 'PROGRAMADO' && (
+        {(t?.estado === 'PENDIENTE' || t?.estado === 'PROGRAMADO') && (
           <Button color="red" variant="light" onClick={abrirCancelacion}>
             Cancelar traslado
           </Button>

@@ -272,28 +272,88 @@ func (a *Solicitudes) conOcupacion(ctx context.Context, franjas []dominio.Franja
 }
 
 // Cancelar aplica la cancelación y, si el traslado tenía una franja reservada, le devuelve el
-// lugar en la misma transacción (se bloquea primero la solicitud y después la franja).
+// lugar en la misma transacción.
+//
+// Orden de bloqueos (ADR-039): primero la solicitud (cambiar), después la franja y al final el
+// outbox. Es el mismo orden que la reserva (franja → outbox) y que el relay (solicitud → outbox):
+// como nadie toma el outbox antes que la solicitud o la franja, no se forma un ciclo (deadlock).
+//
+// Si el traslado estaba PENDIENTE (R-48), en la misma transacción se descartan sus eventos sin
+// publicar (la reserva) y se escribe estado_cambiado en lugar de cancelacion.registrada: no sale
+// ningún aviso. Contra el relay, el bloqueo de la solicitud decide quién va primero: o el relay
+// publicó y confirmó antes (el traslado ya es PROGRAMADO y esta es una cancelación normal), o la
+// cancelación descartó antes (el relay ya no encuentra el evento). Nunca las dos.
 func (a *Solicitudes) Cancelar(ctx context.Context, org, id, motivo string, idem *puertos.Idempotencia) (puertos.Vista, error) {
 	ahora := a.reloj()
-	return a.cambiar(ctx, org, id, idem, func(ctx context.Context, tx puertos.Transaccion, s *dominio.Solicitud, emitir func(dominio.Evento) error) error {
-		ev, err := s.Cancelar(motivo, ahora)
+	descartados := int64(0)
+	vista, err := a.cambiar(ctx, org, id, idem, func(ctx context.Context, tx puertos.Transaccion, s *dominio.Solicitud, emitir func(dominio.Evento) error) error {
+		descartados = 0
+		res, err := s.Cancelar(motivo, ahora)
 		if err != nil {
 			return err
 		}
-		if err := emitir(ev); err != nil {
-			return err
+		if inicio, peso, libera := s.LiberaFranja(); libera {
+			franja, err := tx.FranjaParaActualizar(ctx, a.calendario.Nueva(inicio))
+			if err != nil {
+				return err
+			}
+			franja.Liberar(peso)
+			if err := tx.GuardarFranja(ctx, franja); err != nil {
+				return err
+			}
 		}
-		inicio, peso, libera := s.LiberaFranja()
-		if !libera {
-			return nil
+		if res.DescartarPendientes {
+			if descartados, err = tx.DescartarEventosPendientes(ctx, s.ID, ahora); err != nil {
+				return err
+			}
 		}
-		franja, err := tx.FranjaParaActualizar(ctx, a.calendario.Nueva(inicio))
-		if err != nil {
-			return err
-		}
-		franja.Liberar(peso)
-		return tx.GuardarFranja(ctx, franja)
+		return emitir(res.Evento)
 	})
+	if err == nil && descartados > 0 {
+		slog.InfoContext(ctx, "cancelado siendo PENDIENTE: eventos descartados, sin avisos",
+			slog.String("solicitud_id", id), slog.Int64("descartados", descartados))
+	}
+	return vista, err
+}
+
+// ConfirmarPublicacion es lo que el relay ejecuta, en su propia transacción, después de que el
+// broker confirmó un evento y de marcarlo publicado (R-48, ADR-039): si es el evento de la
+// reserva y el traslado sigue PENDIENTE, lo pasa a PROGRAMADO y agrega su estado_cambiado al
+// outbox. Como va en la misma transacción que publicado_en, o se confirman las dos cosas o
+// ninguna: si el relay se cae antes del commit, el evento se vuelve a publicar (los consumidores
+// son idempotentes) y la transición se hace una sola vez, porque solo aplica sobre PENDIENTE.
+// El relay ya bloqueó la solicitud antes de tomar el evento.
+func (a *Solicitudes) ConfirmarPublicacion(ctx context.Context, tx puertos.Transaccion, tipo, agregadoID string) error {
+	if tipo != string(dominio.EventoAceptada) {
+		return nil
+	}
+	s, err := tx.ObtenerParaActualizar(ctx, agregadoID)
+	if errors.Is(err, puertos.ErrNoEncontrada) {
+		return nil // un evento de otra cosa que no es una solicitud: nada que confirmar
+	}
+	if err != nil {
+		return err
+	}
+	ev, cambio := s.ConfirmarProgramacion(a.reloj())
+	if !cambio {
+		return nil
+	}
+	if err := tx.Actualizar(ctx, s); err != nil {
+		return err
+	}
+	if err := agregarEvento(ctx, tx, s, ev); err != nil {
+		return err
+	}
+	// Se cuenta antes del commit del relay: si fallara, la transición se reintenta y se contaría
+	// dos veces. Es una métrica, no una decisión (aceptable).
+	a.trasladosEstado.Add(ctx, 1, metric.WithAttributes(attribute.String("estado", string(dominio.TrasladoProgramado))))
+	return nil
+}
+
+// TiposAConfirmar son los tipos de evento después de cuya publicación el relay llama a
+// ConfirmarPublicacion (y cuyas solicitudes bloquea antes de tomar el evento).
+func (a *Solicitudes) TiposAConfirmar() []string {
+	return []string{string(dominio.EventoAceptada)}
 }
 
 func (a *Solicitudes) Obtener(ctx context.Context, org, id string) (puertos.Vista, error) {

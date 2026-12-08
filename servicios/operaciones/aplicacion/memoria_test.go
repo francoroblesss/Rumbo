@@ -22,6 +22,8 @@ type uowMemoria struct {
 type mensajeOutbox struct {
 	Exchange, RoutingKey string
 	Sobre                mensajeria.Sobre
+	Publicado            bool // lo marcó el relay simulado (escenario.publicar)
+	Descartado           bool // cancelado siendo PENDIENTE (R-48)
 }
 
 type estadoMemoria struct {
@@ -123,6 +125,17 @@ func (t *txMemoria) Actualizar(_ context.Context, s *dominio.Solicitud) error {
 func (t *txMemoria) AgregarAlOutbox(_ context.Context, exchange, routingKey string, sobre mensajeria.Sobre) error {
 	t.e.Outbox = append(t.e.Outbox, mensajeOutbox{Exchange: exchange, RoutingKey: routingKey, Sobre: sobre})
 	return nil
+}
+
+func (t *txMemoria) DescartarEventosPendientes(_ context.Context, agregadoID string, _ time.Time) (int64, error) {
+	n := int64(0)
+	for i, m := range t.e.Outbox {
+		if m.Sobre.AgregadoID == agregadoID && !m.Publicado && !m.Descartado {
+			t.e.Outbox[i].Descartado = true
+			n++
+		}
+	}
+	return n, nil
 }
 
 // FranjaParaActualizar no necesita bloquear: uowMemoria ya ejecuta una transacción por vez. La

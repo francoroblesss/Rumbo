@@ -19,7 +19,7 @@ Rumbo es una plataforma única de gestión operativa de **traslados programados 
 - Avisos dentro de Rumbo para clientes, choferes y operadores.
 - Búsqueda de traslados.
 - Preliquidación mensual de choferes.
-- Capacidad publicada para otros sistemas: **Reservar traslado** de una cosa desde un origen hasta un destino en una franja, de autoservicio (`docs/contracts/`, versión vigente 4.0.1).
+- Capacidad publicada para otros sistemas: **Reservar traslado** de una cosa desde un origen hasta un destino en una franja, de autoservicio (`docs/contracts/`, versión vigente 5.0.0, ADR-039).
 - Consumo de condiciones climáticas del sistema de aeropuerto: alerta climática en los traslados al aeropuerto (F-29, R-46; ADR-012 y ADR-025) y condiciones actuales visibles en la web (F-32, ADR-034).
 
 ### 1.3 Fuera de alcance
@@ -173,6 +173,9 @@ Rumbo es una plataforma única de gestión operativa de **traslados programados 
 - **R-46** (reemplaza a R-41) Un traslado va o viene **del aeropuerto** (`SACO`) si el nombre o la dirección de su origen (o, si no, de su destino) contiene, sin distinguir mayúsculas ni tildes, alguna de las palabras configuradas (por defecto "aeropuerto", "saco" y "pajas blancas"). Para esos traslados, con la hora comprometida dentro de las próximas 6 h, Rumbo consulta la operabilidad del aeropuerto **después de la reserva**, sin demorar su respuesta, y **cuando el traslado pasa a `EN_CURSO`**. Si no es operable, el traslado queda con una alerta climática con sus motivos y se avisa al operador y a la organización. Si el servicio de clima no responde, se sigue sin el dato y la alerta queda "clima no verificado".
 - **R-47** En esta etapa, el **operador** avanza el traslado reservado: `PROGRAMADO` → `EN_CURSO` → `COMPLETADO`. No hay otras transiciones (además de la cancelación, R-45). Repetir un avance que ya se hizo no cambia nada. Un traslado `EN_CURSO` ya no se puede cancelar (R-17).
 
+### Examen final (ADR-039)
+- **R-48** Un traslado reservado nace **`PENDIENTE`**: la franja ya está tomada, pero el resto de Rumbo todavía no se enteró de la reserva (su evento no salió). Pasa **solo** a `PROGRAMADO` cuando el broker confirma ese evento, normalmente en menos de un segundo; con el broker caído, cuando vuelve. Un traslado `PENDIENTE` se puede **cancelar** (R-45, libera la franja) pero **no se puede iniciar** (R-47). **Un traslado cancelado siendo `PENDIENTE` no genera ningún aviso**: nadie se había enterado de la reserva, así que tampoco de su cancelación. No confundir con `PENDIENTE_HORARIO` del tramo de vuelta.
+
 ## 5. Estados y transiciones
 
 ### 5.1 Solicitud
@@ -187,6 +190,8 @@ RECIBIDA ──operador──> ACEPTADA                   (crea traslados o plan
 ### 5.2 Tramo y traslado
 **Tramo (ida o vuelta):**
 `PENDIENTE_HORARIO` (solo vuelta a confirmar) → `PROGRAMADO` → `ASIGNADO` → `EN_CURSO` → `COMPLETADO`. Finales alternativos: `CANCELADO` (antes de iniciar), `NO_REALIZADO` (no viajó nadie o no se pudo retirar la carga) e `INTERRUMPIDO` (empezó y no terminó).
+
+**Revisión 2026-12-07 ([ADR-039](docs/adr/ADR-039-traslado-pendiente.md), R-48):** en la capacidad publicada, el traslado reservado empieza en `PENDIENTE` → `PROGRAMADO` (cuando el resto de Rumbo se enteró de la reserva). `PENDIENTE` se puede cancelar pero no iniciar.
 
 **Traslado (derivado de sus tramos):**
 | Resultado | Condición |
@@ -249,7 +254,7 @@ RECIBIDA ──operador──> ACEPTADA                   (crea traslados o plan
 - **CA-26** (F-27) **Dados** más de 20 traslados que cumplen un filtro, **cuando** se busca, **entonces** los resultados vienen paginados y ordenados por fecha y hora.
 - **CA-27** (F-28) **Dado** el sistema externo, **cuando** repite la misma reserva con la misma clave de idempotencia, **entonces** se registra una sola reserva, toma un solo lugar y recibe la misma respuesta (aunque mientras tanto la franja se haya llenado).
 - **CA-28** (F-26, R-38) **Dado** un recorrido reasignado a otro chofer, **cuando** se confirma, **entonces** ambos choferes reciben un aviso en su bandeja.
-- **CA-29** (F-28, R-42) **Dado** el sistema externo y una franja con lugar, **cuando** reserva solo con cosa, origen, destino y la franja, **entonces** recibe en el momento el traslado `PROGRAMADO` con la franja comprometida, sin intervención del operador.
+- **CA-29** (F-28, R-42) **Dado** el sistema externo y una franja con lugar, **cuando** reserva solo con cosa, origen, destino y la franja, **entonces** recibe en el momento el traslado `PROGRAMADO` con la franja comprometida, sin intervención del operador. **Reemplazado por CA-47 (2026-12-07, ADR-039).**
 - **CA-30** (F-29, R-41) **Dado** un traslado al aeropuerto dentro de las próximas 6 h y el aeropuerto no operable, **cuando** el operador acepta la solicitud, **entonces** el traslado queda con alerta climática y sus motivos, y se avisa al operador y al cliente. **Reemplazado por CA-35 (2026-11-06, ADR-025).**
 - **CA-31** (F-29, R-41) **Dado** el servicio de clima caído, **cuando** el operador acepta una solicitud al aeropuerto, **entonces** la aceptación se completa y el traslado queda "clima no verificado". **Reemplazado por CA-36 (2026-11-06, ADR-025).**
 - **CA-32** (F-28, R-43) **Dada** una franja sin lugar para la carga, **cuando** el sistema externo intenta reservarla, **entonces** recibe `SIN_DISPONIBILIDAD` en el momento y no se registra nada.
@@ -270,6 +275,12 @@ RECIBIDA ──operador──> ACEPTADA                   (crea traslados o plan
 - **CA-45** (F-32) **Dado** el operador en la página de traslados, **cuando** el proveedor de clima responde, **entonces** ve una tarjeta con las condiciones actuales del aeropuerto y si es operable; **con el proveedor caído**, la tarjeta dice "Clima no disponible" y nunca muestra un clima inventado o viejo como actual (ADR-034).
 - **CA-46** (F-28) **Dado** Operaciones que deja de responder por menos de 2 s, **cuando** el sistema externo reserva en ese momento, **entonces** recibe el `201` (Integración reintenta con la misma `Idempotency-Key`) y la reserva se registra una sola vez (ADR-035).
 
+### Examen final (ADR-039)
+- **CA-47** (F-28, R-42, R-48; reemplaza a CA-29) **Dado** el sistema externo y una franja con lugar, **cuando** reserva solo con cosa, origen, destino y la franja, **entonces** recibe en el momento el `201` con el traslado `PENDIENTE` y la franja comprometida, sin intervención del operador; con RabbitMQ funcionando, en menos de un segundo el traslado pasa solo a `PROGRAMADO` y el operador recibe "Reserva nueva".
+- **CA-48** (F-28, R-48) **Dado** RabbitMQ detenido, **cuando** el sistema externo reserva, **entonces** el traslado se informa `PENDIENTE` mientras el broker no vuelve; al volver pasa a `PROGRAMADO` y llega el aviso "Reserva nueva".
+- **CA-49** (F-28, R-45, R-48) **Dado** un traslado `PENDIENTE` (RabbitMQ detenido), **cuando** se cancela, **entonces** queda `CANCELADO` en el momento y la franja recupera el lugar; al volver el broker **no llega ningún aviso** de ese traslado, y la API pública y la búsqueda lo muestran `CANCELADO`.
+- **CA-50** (F-30, R-47, R-48) **Dado** un traslado `PENDIENTE`, **cuando** el operador lo quiere pasar a `EN_CURSO`, **entonces** recibe `ESTADO_NO_PERMITE_OPERACION` y el traslado no cambia.
+
 ## 6 bis. Implementación para la Presentación
 Qué se implementa para la Presentación Grupal y qué queda documentado sin implementar ([ADR-024](docs/adr/ADR-024-alcance-de-la-presentacion.md)). Cada integrante actualiza la columna "Estado" de sus filas cuando su PR se mergea.
 
@@ -281,7 +292,7 @@ Qué se implementa para la Presentación Grupal y qué queda documentado sin imp
 | F-08 a F-25 | Fuera de alcance (ADR-024) | — |
 | F-26 | Implementada | Sofia (Notificaciones), Delap (web) |
 | F-27 | Implementada | Llanca (Solr), Delap (web) |
-| F-28 | Implementada (contrato 4.0.1) | Llanca (4.0.1) |
+| F-28 | Implementada (contrato 5.0.0: estado `PENDIENTE`, ADR-039) | Llanca (4.0.1), Sofia (5.0.0) |
 | F-29 | Implementada (ADR-025) | Llanca |
 | F-30 | Implementada | Llanca (API), Delap (web) |
 | F-31 | Implementada | Llanca (API), Delap (web) |
@@ -311,3 +322,4 @@ Estado (2026-11-10): **Tiempo real** implementado (Sofia, [ADR-027](docs/adr/ADR
 | 2026-11-06 | R-47: ciclo reducido del traslado, avanzado por el operador. CA-37 a CA-43 | ADR-024, ADR-027 |
 | 2026-11-10 | Alcance (§1.2) al día: contrato vigente 4.0.1 y consumo del clima definido (F-29, R-46). Estado de los bonus: tiempo real implementado | Revisión de la documentación para la Presentación |
 | 2026-11-23 | Se agregan F-32 (clima en la web) y CA-44 a CA-46 (búsqueda con todas las palabras, clima en la web y reintento de la reserva) | Devolución de la Presentación Grupal (ADR-033, ADR-034 y ADR-035) |
+| 2026-12-07 | Se agrega R-48 (traslado `PENDIENTE` hasta que el resto de Rumbo se entera de la reserva; cancelado siendo `PENDIENTE`, sin avisos), una revisión en §5.2 y CA-47 a CA-50. CA-29 queda reemplazado por CA-47 | Observación de los profesores en el examen final (ADR-039) |

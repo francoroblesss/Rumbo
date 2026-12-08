@@ -1,7 +1,7 @@
 # ADR-022 — Consistencia y concurrencia (D4)
 
 - **Fecha:** 2026-10-28
-- **Estado:** aceptada
+- **Estado:** aceptada — el **orden de los bloqueos** y la fila "RabbitMQ caído" quedan **reemplazados parcialmente por [ADR-039](ADR-039-traslado-pendiente.md)**: el orden suma el outbox (solicitud → franja → outbox al cancelar; solicitudes → outbox en el relay), y con el broker caído la reserva se confirma igual pero queda `PENDIENTE` hasta que vuelve. El resto sigue vigente.
 - **Relacionado:**
   - [ADR-005](ADR-005-mysql-como-motor-relacional.md): transacción InnoDB con `SELECT … FOR UPDATE` por recurso; dejó para D4 el orden de los bloqueos y el reintento;
   - [ADR-021](ADR-021-capacidad-de-autoservicio.md): la reserva de franja, que es la operación crítica de la capacidad publicada.

@@ -111,7 +111,7 @@ func TestNuevaReservaExterna(t *testing.T) {
 	peso := 350.0
 	s, f := reserva(t, &peso)
 	if s.Estado != SolicitudAceptada || s.Origen != OrigenExterno || s.Version != 1 || s.Traslado == nil ||
-		s.Traslado.Estado != TrasladoProgramado || !s.Traslado.HoraLlegadaComprometida.Equal(f.Fin) ||
+		s.Traslado.Estado != TrasladoPendiente || !s.Traslado.HoraLlegadaComprometida.Equal(f.Fin) ||
 		!s.Traslado.FranjaInicio.Equal(f.Inicio) {
 		t.Fatalf("reserva inesperada: %+v %+v", s, s.Traslado)
 	}
@@ -141,8 +141,9 @@ func TestCancelarReservaExterna(t *testing.T) {
 	t.Run("con anticipación: se cancela y libera la franja", func(t *testing.T) {
 		peso := 100.0
 		s, _ := reserva(t, &peso)
-		ev, err := s.Cancelar("ya no hace falta", ahora)
-		esperarEvento(t, ev, err, EventoCancelacionRegistrada)
+		s.ConfirmarProgramacion(ahora)
+		res, err := s.Cancelar("ya no hace falta", ahora)
+		esperarEvento(t, res.Evento, err, EventoCancelacionRegistrada)
 		inicio, kg, libera := s.LiberaFranja()
 		if s.Cancelacion.Estado != CancelacionAprobada || s.Cancelacion.Tardia || !libera || kg != 100 ||
 			!inicio.Equal(local(17, 14, 0)) {
@@ -151,8 +152,9 @@ func TestCancelarReservaExterna(t *testing.T) {
 	})
 	t.Run("tardía: se aplica igual, sin esperar al operador", func(t *testing.T) {
 		s, _ := reserva(t, nil)
-		ev, err := s.Cancelar("ya no hace falta", local(17, 12, 0))
-		esperarEvento(t, ev, err, EventoCancelacionRegistrada)
+		s.ConfirmarProgramacion(ahora)
+		res, err := s.Cancelar("ya no hace falta", local(17, 12, 0))
+		esperarEvento(t, res.Evento, err, EventoCancelacionRegistrada)
 		if s.Cancelacion.Estado != CancelacionAprobada || !s.Cancelacion.Tardia || s.Traslado.Estado != TrasladoCancelado {
 			t.Fatalf("cancelación inesperada: %+v %+v", s.Cancelacion, s.Traslado)
 		}

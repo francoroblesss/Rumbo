@@ -58,11 +58,12 @@ func (a *Solicitudes) consultarClima(ctx context.Context, s *dominio.Solicitud, 
 // (§13.2): la reserva ya respondió su 201 y el clima se revisa después, sin demorarla (separar
 // la aceptación del procesamiento, teórico 4).
 //
-//  1. relee la solicitud sin bloqueo; si no va al aeropuerto, ya no está PROGRAMADO o falta más
+//  1. relee la solicitud sin bloqueo; si no va al aeropuerto, ya salió o se canceló, o falta más
 //     de 6 h, no hace nada;
 //  2. consulta el clima fuera de la transacción;
 //  3. en una transacción corta, con la solicitud bloqueada, registra la alerta si el traslado
-//     sigue PROGRAMADO y la alerta cambió, con su evento en el outbox.
+//     sigue reservado sin salir (PENDIENTE o PROGRAMADO, R-48) y la alerta cambió, con su evento
+//     en el outbox.
 //
 // Es idempotente: un evento reentregado encuentra la misma alerta y no escribe ni publica. Un
 // clima caído no es un error (queda NO_VERIFICADO); un error de MySQL sí, y el consumidor lo
@@ -79,7 +80,7 @@ func (a *Solicitudes) RevisarClimaDeReserva(ctx context.Context, solicitudID str
 	}
 	if alerta != nil {
 		_, err = a.cambiar(ctx, "", solicitudID, nil, func(_ context.Context, _ puertos.Transaccion, s *dominio.Solicitud, emitir func(dominio.Evento) error) error {
-			if s.Traslado == nil || s.Traslado.Estado != dominio.TrasladoProgramado || alerta.Igual(s.Traslado.Alerta) {
+			if !s.ReservadoSinSalir() || alerta.Igual(s.Traslado.Alerta) {
 				return errSinCambios
 			}
 			return registrarAlerta(s, alerta, ahora, emitir)

@@ -248,7 +248,7 @@ func TestContratoReservarTraslado(t *testing.T) {
 	e.esperar(r, http.StatusCreated, "")
 	var creada map[string]any
 	_ = json.Unmarshal(r.cuerpo, &creada)
-	if creada["estado"] != "PROGRAMADO" || r.header.Get("Location") != "/traslados/"+creada["id"].(string) {
+	if creada["estado"] != "PENDIENTE" || r.header.Get("Location") != "/traslados/"+creada["id"].(string) {
 		t.Fatalf("respuesta 201 incorrecta: %s (Location %s)", r.cuerpo, r.header.Get("Location"))
 	}
 	franja, _ := creada["franja"].(map[string]any)
@@ -332,7 +332,7 @@ func TestContratoListarTraslados(t *testing.T) {
 	e.crear("clave-lista-1")
 	e.crear("clave-lista-2")
 
-	r := e.ejecutar(pedido{metodo: http.MethodGet, ruta: "/traslados?tamanio=1&pagina=2&estado=PROGRAMADO&actualizado_desde=2026-10-15T00:00:00-03:00", valido: true})
+	r := e.ejecutar(pedido{metodo: http.MethodGet, ruta: "/traslados?tamanio=1&pagina=2&estado=PENDIENTE&actualizado_desde=2026-10-15T00:00:00-03:00", valido: true})
 	e.esperar(r, http.StatusOK, "")
 	var pagina struct {
 		Resultados []map[string]any

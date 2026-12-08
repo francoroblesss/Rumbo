@@ -155,6 +155,26 @@ func TestMySQL(t *testing.T) {
 		}
 	})
 
+	// Las reservas nacen PENDIENTE (R-48): el relay publica sus eventos y las pasa a PROGRAMADO.
+	// Sus estado_cambiado quedan pendientes, para el test del relay de más abajo.
+	t.Run("el relay confirma las reservas: PENDIENTE → PROGRAMADO", func(t *testing.T) {
+		if alAeropuerto.Traslado.Estado != "PENDIENTE" {
+			t.Fatalf("la reserva responde %s, se esperaba PENDIENTE", alAeropuerto.Traslado.Estado)
+		}
+		relay, err := NuevoRelay(uow.db, &publicadorFalso{}, casos)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := relay.PublicarPendientes(ctx); err != nil || n != 4 {
+			t.Fatalf("n = %d, err = %v", n, err)
+		}
+		for _, v := range []puertos.Vista{alAeropuerto, b, c, d} {
+			if leida, _ := casos.Obtener(ctx, "", v.ID); leida.Traslado.Estado != "PROGRAMADO" || leida.Version != 2 {
+				t.Fatalf("%s: %s v%d", v.ID, leida.Traslado.Estado, leida.Version)
+			}
+		}
+	})
+
 	t.Run("clima después de reservar: la alerta se guarda una sola vez", func(t *testing.T) {
 		for range 2 {
 			if err := casos.RevisarClimaDeReserva(ctx, alAeropuerto.ID); err != nil {
@@ -162,7 +182,7 @@ func TestMySQL(t *testing.T) {
 			}
 		}
 		leida, _ := casos.Obtener(ctx, "", alAeropuerto.ID)
-		if a := leida.Traslado.AlertaClimatica; a == nil || a.Estado != "NO_OPERABLE" || a.Motivos[0] != "HIGH_WIND" || leida.Version != 2 {
+		if a := leida.Traslado.AlertaClimatica; a == nil || a.Estado != "NO_OPERABLE" || a.Motivos[0] != "HIGH_WIND" || leida.Version != 3 {
 			t.Fatalf("vista inesperada: %+v", leida.Traslado)
 		}
 	})
@@ -176,7 +196,7 @@ func TestMySQL(t *testing.T) {
 			t.Fatal(err)
 		}
 		leida, _ := casos.Obtener(ctx, "", alAeropuerto.ID)
-		if mustJSON(t, leida) != mustJSON(t, v) || leida.Traslado.Estado != "COMPLETADO" || leida.Traslado.FinalizadoEn == nil || leida.Version != 4 {
+		if mustJSON(t, leida) != mustJSON(t, v) || leida.Traslado.Estado != "COMPLETADO" || leida.Traslado.FinalizadoEn == nil || leida.Version != 5 {
 			t.Fatalf("vista inesperada: %+v", leida.Traslado)
 		}
 	})
@@ -244,7 +264,7 @@ func TestMySQL(t *testing.T) {
 			t.Fatalf("pendientes = %d", pendientes)
 		}
 		pub := &publicadorFalso{fallarEn: 3}
-		relay, err := NuevoRelay(uow.db, pub)
+		relay, err := NuevoRelay(uow.db, pub, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -265,8 +285,8 @@ func TestMySQL(t *testing.T) {
 		if len(pub.recibidos) != pendientes {
 			t.Fatalf("publicados = %d, se esperaban %d", len(pub.recibidos), pendientes)
 		}
-		// Las 4 reservas, después la alerta de la primera y sus dos avances.
-		esperados := []dominio.Evento{dominio.EventoAceptada, dominio.EventoAceptada, dominio.EventoAceptada, dominio.EventoAceptada,
+		// Las 4 confirmaciones (PROGRAMADO), después la alerta de la primera y sus dos avances.
+		esperados := []dominio.Evento{dominio.EventoTrasladoEstado, dominio.EventoTrasladoEstado, dominio.EventoTrasladoEstado, dominio.EventoTrasladoEstado,
 			dominio.EventoAlertaClimatica, dominio.EventoTrasladoEstado, dominio.EventoTrasladoEstado, dominio.EventoCancelacionRegistrada}
 		for i, tipo := range esperados {
 			if pub.recibidos[i].Tipo != string(tipo) {
@@ -406,7 +426,7 @@ func TestReservasConcurrentes(t *testing.T) {
 func contarPendientes(t *testing.T, uow *UnidadDeTrabajo) int {
 	t.Helper()
 	var n int
-	if err := uow.db.QueryRow(`SELECT COUNT(*) FROM outbox WHERE publicado_en IS NULL`).Scan(&n); err != nil {
+	if err := uow.db.QueryRow(`SELECT COUNT(*) FROM outbox WHERE publicado_en IS NULL AND descartado_en IS NULL`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n

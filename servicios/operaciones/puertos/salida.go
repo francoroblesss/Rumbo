@@ -22,6 +22,9 @@ type Transaccion interface {
 	Insertar(ctx context.Context, s *dominio.Solicitud) error
 	Actualizar(ctx context.Context, s *dominio.Solicitud) error
 	AgregarAlOutbox(ctx context.Context, exchange, routingKey string, sobre mensajeria.Sobre) error // guarda también el contexto de traza
+	// DescartarEventosPendientes marca como descartados (sin borrarlos) los eventos de la solicitud
+	// que todavía no se publicaron, y devuelve cuántos: el relay ya no los publica (R-48, ADR-039).
+	DescartarEventosPendientes(ctx context.Context, agregadoID string, ahora time.Time) (int64, error)
 	BuscarIdempotencia(ctx context.Context, org, endpoint, clave string) (*RespuestaGuardada, error)
 	GuardarIdempotencia(ctx context.Context, org, endpoint, clave, hash string, r RespuestaGuardada) error
 	// FranjaParaActualizar devuelve la franja que empieza en plantilla.Inicio bloqueada hasta el
@@ -51,4 +54,14 @@ type RespuestaGuardada struct {
 // ConsultaClima es la operabilidad del aeropuerto según el proveedor de clima (ADR-012).
 type ConsultaClima interface {
 	Operabilidad(ctx context.Context, icao string) (dominio.Operabilidad, error) // ErrClimaNoDisponible si no se pudo saber
+}
+
+// ConfirmadorPublicacion es lo que el relay del outbox ejecuta en su transacción después de que
+// el broker confirmó un evento (R-48, ADR-039). Lo implementa la aplicación: el relay no conoce
+// las reglas del dominio.
+type ConfirmadorPublicacion interface {
+	// TiposAConfirmar son los tipos de evento que piden confirmación. El relay bloquea sus
+	// solicitudes (agregado_id) ANTES de tomar los eventos del outbox: el mismo orden que el resto.
+	TiposAConfirmar() []string
+	ConfirmarPublicacion(ctx context.Context, tx Transaccion, tipo, agregadoID string) error
 }

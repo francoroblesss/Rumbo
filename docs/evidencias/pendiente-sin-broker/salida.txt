@@ -1,0 +1,33 @@
+2026-12-08T13:14:00Z === (a) Reserva con RabbitMQ caído: PENDIENTE → PROGRAMADO al volver el broker
+2026-12-08T13:14:00Z RABBITMQ DETENIDO: docker compose stop rabbitmq
+2026-12-08T13:14:03Z POST /traslados (franja 2026-12-11T08:00:00-03:00) → sol-91dedb24-8076-4928-b292-645aae5db78a PENDIENTE
+2026-12-08T13:14:13Z 10 s después, con el broker caído: API pública PENDIENTE
+2026-12-08T13:14:13Z outbox de sol-91dedb24-8076-4928-b292-645aae5db78a:
+    1 operaciones.solicitud.aceptada → pendiente
+2026-12-08T13:14:15Z avisos de sol-91dedb24-8076-4928-b292-645aae5db78a: 0 aviso(s)
+2026-12-08T13:14:15Z RABBITMQ LEVANTADO: docker compose start rabbitmq
+2026-12-08T13:14:26Z RabbitMQ sano
+2026-12-08T13:14:29Z API pública: PROGRAMADO (a los 3 s)
+2026-12-08T13:14:34Z outbox de sol-91dedb24-8076-4928-b292-645aae5db78a:
+    1 operaciones.solicitud.aceptada → publicado
+    2 operaciones.traslado.estado_cambiado → publicado
+2026-12-08T13:14:36Z avisos de sol-91dedb24-8076-4928-b292-645aae5db78a: 1 aviso(s) · Reserva nueva → ROL operador
+2026-12-08T13:14:36Z búsqueda (Solr) de sol-91dedb24-8076-4928-b292-645aae5db78a: PROGRAMADO
+
+2026-12-08T13:14:36Z === (b) Reserva y cancelación con RabbitMQ caído: ningún aviso
+2026-12-08T13:14:36Z RABBITMQ DETENIDO: docker compose stop rabbitmq
+2026-12-08T13:14:39Z POST /traslados (franja 2026-12-12T08:00:00-03:00) → sol-1897b2be-fcb9-4b19-a89b-f452794085e4 PENDIENTE
+2026-12-08T13:14:39Z POST /traslados/sol-1897b2be-fcb9-4b19-a89b-f452794085e4/cancelacion → CANCELADO (tardía: false)
+2026-12-08T13:14:39Z outbox de sol-1897b2be-fcb9-4b19-a89b-f452794085e4 (la reserva tiene que estar DESCARTADA):
+    3 operaciones.solicitud.aceptada → DESCARTADO
+    4 operaciones.traslado.estado_cambiado → pendiente
+2026-12-08T13:14:39Z RABBITMQ LEVANTADO: docker compose start rabbitmq
+2026-12-08T13:14:51Z RabbitMQ sano
+2026-12-08T13:14:51Z API pública: CANCELADO (a los 0 s)
+2026-12-08T13:15:21Z outbox de sol-1897b2be-fcb9-4b19-a89b-f452794085e4:
+    3 operaciones.solicitud.aceptada → DESCARTADO
+    4 operaciones.traslado.estado_cambiado → publicado
+2026-12-08T13:15:23Z avisos de sol-1897b2be-fcb9-4b19-a89b-f452794085e4 (se espera 0): 0 aviso(s)
+2026-12-08T13:15:23Z búsqueda (Solr) de sol-1897b2be-fcb9-4b19-a89b-f452794085e4: CANCELADO
+2026-12-08T13:15:23Z API pública de sol-1897b2be-fcb9-4b19-a89b-f452794085e4: CANCELADO
+2026-12-08T13:15:23Z fin

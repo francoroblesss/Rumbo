@@ -10,20 +10,27 @@ import (
 )
 
 // TestFlujoPrincipal recorre el flujo de la Presentación (ADR-024) de punta a punta: el sistema
-// externo reserva por el contrato público, el operador lo ve y lo avanza, el sistema externo ve el
+// externo reserva por el contrato público (PENDIENTE → PROGRAMADO, ADR-039), el operador lo ve y lo avanza, el sistema externo ve el
 // resultado y el operador y el cliente tienen sus avisos. Cruza gateway, Identidad, Integración,
 // Operaciones (outbox), RabbitMQ y Notificaciones.
 func TestFlujoPrincipal(t *testing.T) {
 	externo, operador, cliente := pedirToken(t), login(t, "OPERADOR"), login(t, "CLIENTE")
 	f := franjaLibre(t, externo, operador, 1)
 
-	// 1. Reserva por el contrato público: 201 PROGRAMADO.
+	// 1. Reserva por el contrato público: 201 PENDIENTE (R-48, ADR-039).
 	var reserva traslado
 	esperar(t, reservar(t, externo, f, "Flujo principal"), http.StatusCreated, "POST /traslados").leer(t, &reserva)
-	if reserva.ID == "" || reserva.Estado != "PROGRAMADO" {
-		t.Fatalf("la reserva nace PROGRAMADO con id: %+v", reserva)
+	if reserva.ID == "" || reserva.Estado != "PENDIENTE" {
+		t.Fatalf("la reserva nace PENDIENTE con id: %+v", reserva)
 	}
 	t.Logf("reservado %s en la franja %s", reserva.ID, f.inicio)
+
+	// 1 bis. Con el broker sano pasa solo a PROGRAMADO: el relay publica la reserva, confirma la
+	// transición y su estado_cambiado llega a la copia de Integración. Recién ahí se puede iniciar.
+	esperarHasta(t, plazoAsincrono, func() (bool, string) {
+		tr := estadoPublico(t, externo, reserva.ID)
+		return tr.Estado == "PROGRAMADO", fmt.Sprintf("%+v", tr)
+	})
 
 	// 2. El operador ve la franja con 1 reservado y el traslado en el listado del día.
 	if n := reservadosEn(t, operador, f); n != 1 {

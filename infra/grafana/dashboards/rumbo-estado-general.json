@@ -266,8 +266,8 @@
     {
       "id": 6,
       "type": "timeseries",
-      "title": "6. Pendientes de outbox por servicio",
-      "description": "Eventos guardados que todavía no se publicaron en RabbitMQ. Tiene que volver a 0.",
+      "title": "6. Pendientes de outbox por servicio (reservas PENDIENTE)",
+      "description": "Eventos guardados que todavía no se publicaron en RabbitMQ (sin contar los descartados). Tiene que volver a 0. Mientras es mayor que 0 por una reserva, ese traslado está PENDIENTE: pasa a PROGRAMADO cuando el broker confirma su evento (R-48, ADR-039). Con RabbitMQ caído, sube con cada reserva y baja al volver.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"

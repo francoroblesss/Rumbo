@@ -13,6 +13,7 @@ Scripts de [k6](https://grafana.com/docs/k6/) que miden la capacidad publicada "
 | `ejecutar-misma-franja.sh` | Corre los dos modos. Guarda los contadores de esperas por bloqueo de InnoDB cada 2 s en `bloqueos-<modo>.txt` y la ocupación de la franja antes y después en `verificacion-misma.json` |
 | `resumir-misma-franja.mjs` | Arma la tabla del [informe de la Presentación](../../docs/capacidad/informe-presentacion.md) y verifica que la franja no se sobrerreservó |
 | `consulta-por-id.js` y `cache-encendida-apagada.sh` | 20 req/s constantes de `GET /traslados/{id}` durante 9 min, con Memcached prendido (minutos 0–3), apagado (3–6) y prendido otra vez (6–9). Cada minuto consulta a Prometheus el p95 de la consulta por resultado de la caché y las operaciones de la caché por resultado, y lo deja en `docs/evidencias/observabilidad-final/cache.txt` |
+| `consulta-espaciada.js` y `cache-ttl.sh` | 20 traslados, cada uno consultado con `GET /traslados/{id}` cada 2 a 5 min al azar durante 25 min (el ritmo de quien reservó, no una ráfaga), una corrida por TTL (`60s` y `10m`). Lee `rumbo_cache_operaciones_total` antes y después de cada corrida y deja el hit rate en `docs/evidencias/cache-ttl/resultado.txt` ([ADR-038](../../docs/adr/ADR-038-ttl-de-la-cache-de-integracion.md)) |
 
 ## Cómo correrlo
 Requisitos: Docker y Node.js (solo para `resumir.mjs` y `latencias-d5.mjs`). La observabilidad tiene que estar activa (`COMPOSE_PROFILES=observabilidad` y `OTEL_EXPORTER_OTLP_ENDPOINT=http://lgtm:4318` en `.env`) para medir D5.
@@ -60,3 +61,16 @@ bash pruebas/carga/cache-encendida-apagada.sh   # ~10 min
 - **Fases:** `docker compose stop memcached` en el minuto 3 y `docker compose start memcached` en el 6. Con Memcached apagado, cada consulta paga el timeout corto de la caché (100 ms) o el error de conexión, y después MongoDB.
 - **Ventana de 2 min** en las consultas (`VENTANA`, por defecto `2m`): los servicios exportan las métricas por OTLP cada 60 s, así que con `[1m]` hay una sola muestra y `rate()` sale vacío (pasó en la primera corrida).
 - Necesita Node.js para leer las respuestas de Prometheus.
+
+## Hit rate con consultas espaciadas, TTL de 60 s y de 10 min (final)
+Mide si la caché sirve con el ritmo real de consulta: quien reservó mira su traslado cada algunos minutos ([ADR-038](../../docs/adr/ADR-038-ttl-de-la-cache-de-integracion.md)). Los resultados están en [`docs/evidencias/cache-ttl/`](../../docs/evidencias/cache-ttl/).
+
+```bash
+# Con la observabilidad activa en .env y cupo alto (setup reserva 20 traslados por corrida).
+FRANJA_CUPO_TRASLADOS=100000 docker compose up --build -d --wait
+bash pruebas/carga/cache-ttl.sh   # ~55 min (dos corridas de 25 min)
+```
+
+- **Cada corrida** recrea `integracion-1` e `integracion-2` con `CACHE_TTL_SOLICITUDES=<ttl>` y reinicia Memcached, así las dos arrancan con la caché vacía. Al final deja el TTL por defecto.
+- **El hit rate** sale de la diferencia de `rumbo_cache_operaciones_total{cache="solicitudes"}` antes y después, **serie por serie**: la serie de la réplica anterior, que Prometheus todavía muestra unos minutos, no cuenta. Se espera 75 s después de k6 porque las métricas se exportan cada 60 s.
+- Para otros ritmos: `TTLS`, `DURACION` (del script) y `INTERVALO_MIN`, `INTERVALO_MAX` (de k6, en segundos).

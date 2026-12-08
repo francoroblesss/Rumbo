@@ -60,9 +60,9 @@ func main() {
 	if err := repoMongo.AsegurarIndices(ctx); err != nil {
 		terminar("no se pudieron crear los índices", err)
 	}
-	// Decorador cache-aside con Memcached (ADR-007): compartido por las dos réplicas. En la nube
-	// no hay Memcached (ADR-026) y se lee directo de MongoDB.
-	repo := repositories.ConCacheOpcional(repoMongo, cfg.MemcachedAddr)
+	// Decorador cache-aside con Memcached (ADR-007): compartido por las dos réplicas, con el TTL de
+	// CACHE_TTL_SOLICITUDES (ADR-038). En la nube no hay Memcached (ADR-026) y se lee de MongoDB.
+	repo := repositories.ConCacheOpcional(repoMongo, cfg.MemcachedAddr, cfg.TTLCache)
 	if cfg.MemcachedAddr == "" {
 		slog.InfoContext(ctx, "caché deshabilitada", slog.String("motivo", "MEMCACHED_ADDR vacío"))
 	}

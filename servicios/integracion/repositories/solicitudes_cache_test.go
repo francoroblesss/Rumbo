@@ -3,6 +3,7 @@ package repositories
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -57,7 +58,7 @@ func solicitudDePrueba() models.SolicitudExterna {
 func TestCacheMissGuardaYHitNoConsultaMongo(t *testing.T) {
 	mock, cache := NewSolicitudesMock(), nuevaCacheFalsa()
 	_, _ = mock.Crear(context.Background(), solicitudDePrueba())
-	repo := NewSolicitudesCache(mock, cache)
+	repo := NewSolicitudesCache(mock, cache, TTLCachePorDefecto)
 
 	if _, err := repo.BuscarPorID(context.Background(), "org-1", "sol-1"); err != nil {
 		t.Fatal(err)
@@ -66,8 +67,8 @@ func TestCacheMissGuardaYHitNoConsultaMongo(t *testing.T) {
 	if cache.datos[clave] == nil {
 		t.Fatal("un miss tiene que guardar la solicitud en la caché")
 	}
-	if ttl := cache.ttls[clave]; ttl < TTLCache || ttl > TTLCache+JitterMaxCache {
-		t.Fatalf("TTL fuera de 60 s + jitter de 0 a 10 s: %v", ttl)
+	if ttl := cache.ttls[clave]; ttl < 10*time.Minute || ttl > 10*time.Minute+100*time.Second {
+		t.Fatalf("TTL fuera de 10 min + jitter de 0 a 100 s (ADR-038): %v", ttl)
 	}
 	s, err := repo.BuscarPorID(context.Background(), "org-1", "sol-1")
 	if err != nil || s.Vista.Estado != "RECIBIDA" {
@@ -78,10 +79,45 @@ func TestCacheMissGuardaYHitNoConsultaMongo(t *testing.T) {
 	}
 }
 
+// TestCacheUsaElTTLConfigurado: el TTL de CACHE_TTL_SOLICITUDES llega a cada Set con un jitter de
+// 0 a TTL/6 (ADR-038). Con 60 s (el valor de ADR-007, que se usa para medir el antes) el jitter
+// vuelve a ser de 0 a 10 s.
+func TestCacheUsaElTTLConfigurado(t *testing.T) {
+	casos := []struct {
+		ttl, jitterMax time.Duration
+	}{
+		{60 * time.Second, 10 * time.Second},
+		{10 * time.Minute, 100 * time.Second},
+		{30 * time.Minute, 5 * time.Minute},
+	}
+	for _, c := range casos {
+		if got := JitterMaxCache(c.ttl); got != c.jitterMax {
+			t.Fatalf("jitter de %v: se esperaba %v, se obtuvo %v", c.ttl, c.jitterMax, got)
+		}
+		cache := nuevaCacheFalsa()
+		repo := NewSolicitudesCache(NewSolicitudesMock(), cache, c.ttl)
+		for i := range 50 {
+			s := solicitudDePrueba()
+			s.ID = fmt.Sprintf("sol-%d", i)
+			s.Idempotencia.Clave = s.ID // el mock no acepta dos solicitudes con la misma clave
+			if _, err := repo.siguiente.Crear(context.Background(), s); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := repo.BuscarPorID(context.Background(), "org-1", s.ID); err != nil {
+				t.Fatal(err)
+			}
+			ttl := cache.ttls[ClaveSolicitud("org-1", s.ID)]
+			if ttl < c.ttl || ttl > c.ttl+c.jitterMax {
+				t.Fatalf("con TTL %v, el Set usó %v (fuera de [%v, %v])", c.ttl, ttl, c.ttl, c.ttl+c.jitterMax)
+			}
+		}
+	}
+}
+
 func TestCacheLaClaveIncluyeLaOrganizacion(t *testing.T) {
 	mock, cache := NewSolicitudesMock(), nuevaCacheFalsa()
 	_, _ = mock.Crear(context.Background(), solicitudDePrueba())
-	repo := NewSolicitudesCache(mock, cache)
+	repo := NewSolicitudesCache(mock, cache, TTLCachePorDefecto)
 	_, _ = repo.BuscarPorID(context.Background(), "org-1", "sol-1")
 	if _, err := repo.BuscarPorID(context.Background(), "org-otra", "sol-1"); !errors.Is(err, ErrNoEncontrada) {
 		t.Fatalf("otra organización no puede leer la copia en caché: %v", err)
@@ -92,7 +128,7 @@ func TestCacheCaidaDegradaAMongo(t *testing.T) {
 	mock, cache := NewSolicitudesMock(), nuevaCacheFalsa()
 	_, _ = mock.Crear(context.Background(), solicitudDePrueba())
 	cache.caida = true
-	repo := NewSolicitudesCache(mock, cache)
+	repo := NewSolicitudesCache(mock, cache, TTLCachePorDefecto)
 	s, err := repo.BuscarPorID(context.Background(), "org-1", "sol-1")
 	if err != nil || s.ID != "sol-1" {
 		t.Fatalf("con la caché caída se tiene que responder desde MongoDB, sin error: %v", err)
@@ -108,7 +144,7 @@ func TestCacheCaidaDegradaAMongo(t *testing.T) {
 func TestCacheAplicarVistaBorraLaClave(t *testing.T) {
 	mock, cache := NewSolicitudesMock(), nuevaCacheFalsa()
 	_, _ = mock.Crear(context.Background(), solicitudDePrueba())
-	repo := NewSolicitudesCache(mock, cache)
+	repo := NewSolicitudesCache(mock, cache, TTLCachePorDefecto)
 	_, _ = repo.BuscarPorID(context.Background(), "org-1", "sol-1")
 
 	_, aplicado, err := repo.AplicarVista(context.Background(), "sol-1", 2, models.VistaSolicitud{ID: "sol-1", Estado: "ACEPTADA"}, time.Now())
@@ -132,10 +168,10 @@ func TestCacheAplicarVistaBorraLaClave(t *testing.T) {
 
 func TestSinDireccionDeMemcachedNoSeArmaLaCache(t *testing.T) {
 	base := NewSolicitudesMock()
-	if repo := ConCacheOpcional(base, ""); repo != SolicitudesRepository(base) {
+	if repo := ConCacheOpcional(base, "", TTLCachePorDefecto); repo != SolicitudesRepository(base) {
 		t.Fatalf("sin MEMCACHED_ADDR se esperaba el repositorio base, se obtuvo %T", repo)
 	}
-	if _, ok := ConCacheOpcional(base, "memcached:11211").(*SolicitudesCache); !ok {
+	if _, ok := ConCacheOpcional(base, "memcached:11211", TTLCachePorDefecto).(*SolicitudesCache); !ok {
 		t.Fatal("con MEMCACHED_ADDR se esperaba el decorador de caché")
 	}
 }

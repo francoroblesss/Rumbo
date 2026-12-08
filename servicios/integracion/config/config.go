@@ -17,6 +17,8 @@ type Config struct {
 	// la nube, donde cada consulta de Operaciones a MySQL cruza internet, más (ADR-037).
 	TimeoutOperaciones time.Duration
 	MemcachedAddr      string // caché distribuida de la consulta por id (ADR-007); vacío = sin caché (nube, ADR-026)
+	// TTLCache es el TTL de la caché de la consulta por id: 10 min por defecto (ADR-038).
+	TTLCache time.Duration
 }
 
 // Cargar lee la configuración del entorno. Las URIs con credenciales no tienen valor por
@@ -29,6 +31,7 @@ func Cargar() Config {
 		OperacionesURL:     valor("OPERACIONES_URL", "http://localhost:8082"),
 		TimeoutOperaciones: duracion("OPERACIONES_TIMEOUT_INTENTO", "1s"),
 		MemcachedAddr:      os.Getenv("MEMCACHED_ADDR"),
+		TTLCache:           duracion("CACHE_TTL_SOLICITUDES", "10m"),
 	}
 }
 
@@ -40,11 +43,11 @@ func valor(nombre, porDefecto string) string {
 	return porDefecto
 }
 
-// duracion lee una duración de Go ("1s", "3s", "1500ms") o termina el servicio si no es válida.
+// duracion lee una duración de Go ("1s", "3s", "1500ms", "10m") o termina el servicio si no es válida.
 func duracion(nombre, porDefecto string) time.Duration {
 	d, err := time.ParseDuration(valor(nombre, porDefecto))
 	if err != nil || d <= 0 {
-		log.Fatalf("%s tiene que ser una duración positiva, como 1s o 3s", nombre)
+		log.Fatalf("%s tiene que ser una duración positiva, como 1s, 3s o 10m", nombre)
 	}
 	return d
 }

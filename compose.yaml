@@ -257,6 +257,8 @@ services:
       MONGO_URI: mongodb://integracion:${INTEGRACION_DB_PASSWORD}@mongo:27017/integracion?authSource=integracion
       OPERACIONES_URL: http://operaciones:8082
       MEMCACHED_ADDR: memcached:11211
+      # TTL de la caché de la consulta por id (ADR-038); se cambia en .env para medir (60s = ADR-007).
+      CACHE_TTL_SOLICITUDES: ${CACHE_TTL_SOLICITUDES:-10m}
     depends_on:
       mongo: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }

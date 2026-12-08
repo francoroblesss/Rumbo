@@ -17,13 +17,21 @@ import (
 	"github.com/francoroblesss/Rumbo/servicios/integracion/models"
 )
 
-// Parámetros de la caché de solicitudes (ADR-007).
+// Parámetros de la caché de solicitudes (ADR-007; TTL de ADR-038).
 const (
-	TTLCache       = 60 * time.Second
-	JitterMaxCache = 10 * time.Second
-	TimeoutCache   = 100 * time.Millisecond
-	nombreCache    = "solicitudes"
+	// TTLCachePorDefecto es el TTL si no se configura CACHE_TTL_SOLICITUDES. La frescura la da la
+	// invalidación por evento: el TTL es la red de seguridad por si se pierde un Delete, y es largo
+	// porque quien reservó consulta cada algunos minutos, no cada segundos (ADR-038).
+	TTLCachePorDefecto = 10 * time.Minute
+	// DivisorJitterCache: el jitter va de 0 a TTL/6, la misma proporción que 10 s sobre 60 s
+	// (ADR-007). Así las claves no vencen todas juntas (cache stampede) con cualquier TTL.
+	DivisorJitterCache = 6
+	TimeoutCache       = 100 * time.Millisecond
+	nombreCache        = "solicitudes"
 )
+
+// JitterMaxCache es el jitter máximo que se suma a un TTL.
+func JitterMaxCache(ttl time.Duration) time.Duration { return ttl / DivisorJitterCache }
 
 // ClienteCache es lo mínimo que el decorador necesita de una caché clave-valor. Get devuelve
 // (nil, nil) cuando la clave no está (miss) y un error solo si la caché falló.
@@ -46,14 +54,16 @@ func ClaveSolicitud(organizacionID, id string) string {
 type SolicitudesCache struct {
 	siguiente   SolicitudesRepository
 	cache       ClienteCache
+	ttl         time.Duration
 	operaciones metric.Int64Counter
 	duracion    metric.Float64Histogram
 }
 
 var _ SolicitudesRepository = (*SolicitudesCache)(nil)
 
-// NewSolicitudesCache envuelve al repositorio siguiente con la caché.
-func NewSolicitudesCache(siguiente SolicitudesRepository, cache ClienteCache) *SolicitudesCache {
+// NewSolicitudesCache envuelve al repositorio siguiente con la caché. ttl es el TTL base de cada
+// clave; a cada Set se le suma un jitter de 0 a ttl/6.
+func NewSolicitudesCache(siguiente SolicitudesRepository, cache ClienteCache, ttl time.Duration) *SolicitudesCache {
 	contador, _ := observabilidad.Medidor().Int64Counter("rumbo_cache_operaciones_total",
 		metric.WithDescription("Operaciones de caché por resultado"))
 	// Buckets en segundos explícitos: con los de OpenTelemetry (pensados en ms) todo cae en el
@@ -62,7 +72,7 @@ func NewSolicitudesCache(siguiente SolicitudesRepository, cache ClienteCache) *S
 		metric.WithDescription("Duración de la consulta por id según el resultado de la caché (hit: Memcached; miss y error: MongoDB)"),
 		metric.WithUnit("s"),
 		metric.WithExplicitBucketBoundaries(0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1))
-	return &SolicitudesCache{siguiente: siguiente, cache: cache, operaciones: contador, duracion: duracion}
+	return &SolicitudesCache{siguiente: siguiente, cache: cache, ttl: ttl, operaciones: contador, duracion: duracion}
 }
 
 // BuscarPorID mide la consulta completa (caché y, si hace falta, MongoDB) según el resultado de la
@@ -107,7 +117,7 @@ func (c *SolicitudesCache) BuscarPorID(ctx context.Context, organizacionID, id s
 	}
 	if crudo, errJSON := json.Marshal(s); errJSON == nil {
 		// Jitter en el TTL para que las claves no venzan todas juntas (cache stampede).
-		ttl := TTLCache + time.Duration(rand.Int64N(int64(JitterMaxCache)+1))
+		ttl := c.ttl + time.Duration(rand.Int64N(int64(JitterMaxCache(c.ttl))+1))
 		if errSet := c.cache.Set(clave, crudo, ttl); errSet != nil {
 			// No guardar es aceptable: la próxima lectura vuelve a ser un miss.
 			slog.WarnContext(ctx, "no se pudo guardar en la caché", slog.String("clave", clave), slog.String("error", errSet.Error()))
@@ -125,7 +135,7 @@ func (c *SolicitudesCache) AplicarVista(ctx context.Context, id string, version 
 	}
 	clave := ClaveSolicitud(organizacionID, id)
 	if errDel := c.cache.Delete(clave); errDel != nil {
-		// El TTL acota cuánto puede durar la copia vieja.
+		// El TTL acota cuánto puede durar la copia vieja (hasta ttl + ttl/6, ADR-038).
 		c.degradar(ctx, "invalidar", clave, errDel)
 	}
 	return organizacionID, aplicado, nil
@@ -196,10 +206,10 @@ func (m *Memcached) Delete(clave string) error {
 // ConCacheOpcional arma el repositorio con el decorador cache-aside de Memcached (ADR-007) si
 // hay una dirección, o devuelve el de MongoDB tal cual si no la hay. En la nube no hay
 // Memcached (ADR-026): sin caché, la lectura va directo a MongoDB, que es la misma degradación
-// que cuando Memcached está caído.
-func ConCacheOpcional(base SolicitudesRepository, memcachedAddr string) SolicitudesRepository {
+// que cuando Memcached está caído. ttl es el de CACHE_TTL_SOLICITUDES (ADR-038).
+func ConCacheOpcional(base SolicitudesRepository, memcachedAddr string, ttl time.Duration) SolicitudesRepository {
 	if memcachedAddr == "" {
 		return base
 	}
-	return NewSolicitudesCache(base, NewMemcached(memcachedAddr))
+	return NewSolicitudesCache(base, NewMemcached(memcachedAddr), ttl)
 }

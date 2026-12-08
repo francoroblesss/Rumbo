@@ -20,7 +20,19 @@ func datosValidos() DatosSolicitud {
 }
 
 // reservada es una reserva cuya franja termina (hora comprometida) dentro de faltan.
+// reservada devuelve una reserva ya PROGRAMADO (versión 2): el relay publicó su evento (R-48).
+// Para una PENDIENTE (versión 1), pendiente.
 func reservada(t *testing.T, faltan time.Duration, d DatosSolicitud) *Solicitud {
+	t.Helper()
+	s := pendiente(t, faltan, d)
+	if _, ok := s.ConfirmarProgramacion(ahora); !ok {
+		t.Fatal("la reserva recién hecha tenía que estar PENDIENTE")
+	}
+	return s
+}
+
+// pendiente devuelve una reserva recién hecha, PENDIENTE (su evento no salió del outbox).
+func pendiente(t *testing.T, faltan time.Duration, d DatosSolicitud) *Solicitud {
 	t.Helper()
 	fin := ahora.Add(faltan)
 	franja := &Franja{Inicio: fin.Add(-2 * time.Hour), Fin: fin, CupoTraslados: 4, CupoKg: 1000}
@@ -132,13 +144,13 @@ func TestIniciarYCompletarTraslado(t *testing.T) {
 		s := reservada(t, 48*time.Hour, datosValidos())
 		ev, err := s.IniciarTraslado(ahora)
 		esperarEvento(t, ev, err, EventoTrasladoEstado)
-		if s.Traslado.Estado != TrasladoEnCurso || s.Version != 2 || s.Traslado.FinalizadoEn != nil {
+		if s.Traslado.Estado != TrasladoEnCurso || s.Version != 3 || s.Traslado.FinalizadoEn != nil {
 			t.Fatalf("solicitud inesperada: %+v %+v", s, s.Traslado)
 		}
 		despues := ahora.Add(time.Hour)
 		ev, err = s.CompletarTraslado(despues)
 		esperarEvento(t, ev, err, EventoTrasladoEstado)
-		if s.Traslado.Estado != TrasladoCompletado || s.Version != 3 || !s.Traslado.FinalizadoEn.Equal(despues) || !s.ActualizadoEn.Equal(despues) {
+		if s.Traslado.Estado != TrasladoCompletado || s.Version != 4 || !s.Traslado.FinalizadoEn.Equal(despues) || !s.ActualizadoEn.Equal(despues) {
 			t.Fatalf("solicitud inesperada: %+v %+v", s, s.Traslado)
 		}
 	})
@@ -160,7 +172,7 @@ func TestIniciarYCompletarTraslado(t *testing.T) {
 				s.Traslado.Estado = c.desde
 				_, err := c.paso(s)
 				esperarError(t, err, ErrEstadoNoPermite)
-				if s.Traslado.Estado != c.desde || s.Version != 1 {
+				if s.Traslado.Estado != c.desde || s.Version != 2 {
 					t.Fatalf("un error no tiene que cambiar nada: %s, versión %d", s.Traslado.Estado, s.Version)
 				}
 			})
@@ -177,6 +189,32 @@ func TestIniciarYCompletarTraslado(t *testing.T) {
 	})
 }
 
+func TestConfirmarProgramacion(t *testing.T) {
+	s := pendiente(t, 48*time.Hour, datosValidos())
+	if s.Traslado.Estado != TrasladoPendiente || s.Version != 1 {
+		t.Fatalf("la reserva nace PENDIENTE: %s v%d", s.Traslado.Estado, s.Version)
+	}
+	ev, ok := s.ConfirmarProgramacion(ahora)
+	if !ok || ev != EventoTrasladoEstado || s.Traslado.Estado != TrasladoProgramado || s.Version != 2 {
+		t.Fatalf("confirmar: %v %s %s v%d", ok, ev, s.Traslado.Estado, s.Version)
+	}
+	if _, ok := s.ConfirmarProgramacion(ahora); ok || s.Version != 2 {
+		t.Fatal("confirmar dos veces no tiene que cambiar nada (publicación repetida)")
+	}
+	t.Run("PENDIENTE no se inicia (R-48)", func(t *testing.T) {
+		p := pendiente(t, 48*time.Hour, datosValidos())
+		_, err := p.IniciarTraslado(ahora)
+		esperarError(t, err, ErrEstadoNoPermite)
+	})
+	t.Run("cancelado no se confirma", func(t *testing.T) {
+		p := pendiente(t, 48*time.Hour, datosValidos())
+		_, _ = p.Cancelar("cambio de planes", ahora)
+		if _, ok := p.ConfirmarProgramacion(ahora); ok || p.Traslado.Estado != TrasladoCancelado {
+			t.Fatal("un traslado cancelado no pasa a PROGRAMADO")
+		}
+	})
+}
+
 func TestCancelar(t *testing.T) {
 	t.Run("motivo obligatorio", func(t *testing.T) {
 		_, err := reservada(t, 48*time.Hour, datosValidos()).Cancelar(" ", ahora)
@@ -184,16 +222,16 @@ func TestCancelar(t *testing.T) {
 	})
 	t.Run("con 24 h o más: aprobada y no tardía", func(t *testing.T) {
 		s := reservada(t, 24*time.Hour, datosValidos())
-		ev, err := s.Cancelar("cambio de planes", ahora)
-		esperarEvento(t, ev, err, EventoCancelacionRegistrada)
-		if s.Cancelacion.Estado != CancelacionAprobada || s.Cancelacion.Tardia || s.Traslado.Estado != TrasladoCancelado || s.Version != 2 {
+		res, err := s.Cancelar("cambio de planes", ahora)
+		esperarEvento(t, res.Evento, err, EventoCancelacionRegistrada)
+		if res.DescartarPendientes || s.Cancelacion.Estado != CancelacionAprobada || s.Cancelacion.Tardia || s.Traslado.Estado != TrasladoCancelado || s.Version != 3 {
 			t.Fatalf("solicitud inesperada: %+v %+v", s.Cancelacion, s.Traslado)
 		}
 	})
 	t.Run("con menos de 24 h: aprobada y tardía", func(t *testing.T) {
 		s := reservada(t, 24*time.Hour-time.Second, datosValidos())
-		ev, err := s.Cancelar("cambio de planes", ahora)
-		esperarEvento(t, ev, err, EventoCancelacionRegistrada)
+		res, err := s.Cancelar("cambio de planes", ahora)
+		esperarEvento(t, res.Evento, err, EventoCancelacionRegistrada)
 		if s.Cancelacion.Estado != CancelacionAprobada || !s.Cancelacion.Tardia || s.Traslado.Estado != TrasladoCancelado {
 			t.Fatalf("solicitud inesperada: %+v %+v", s.Cancelacion, s.Traslado)
 		}
@@ -204,9 +242,20 @@ func TestCancelar(t *testing.T) {
 			s.Traslado.Estado = estado
 			_, err := s.Cancelar("cambio de planes", ahora)
 			esperarError(t, err, ErrEstadoNoPermite)
-			if s.Cancelacion != nil || s.Version != 1 {
+			if s.Cancelacion != nil || s.Version != 2 {
 				t.Fatalf("%s: un error no tiene que cambiar nada", estado)
 			}
+		}
+	})
+	t.Run("PENDIENTE: se cancela sin avisos (R-48)", func(t *testing.T) {
+		s := pendiente(t, 48*time.Hour, datosValidos())
+		res, err := s.Cancelar("cambio de planes", ahora)
+		esperarEvento(t, res.Evento, err, EventoTrasladoEstado)
+		if !res.DescartarPendientes || s.Traslado.Estado != TrasladoCancelado || s.Version != 2 {
+			t.Fatalf("resultado inesperado: %+v, %s v%d", res, s.Traslado.Estado, s.Version)
+		}
+		if _, _, libera := s.LiberaFranja(); !libera {
+			t.Fatal("cancelada siendo PENDIENTE también libera la franja")
 		}
 	})
 	t.Run("una solicitud sin traslado no se cancela", func(t *testing.T) {
@@ -248,7 +297,7 @@ func TestRegistrarAlertaClimatica(t *testing.T) {
 	s := reservada(t, 3*time.Hour, alAeropuerto())
 	ev, err := s.RegistrarAlertaClimatica(AlertaClimatica{Estado: AlertaNoOperable, Motivos: []string{"HIGH_WIND"}}, ahora)
 	esperarEvento(t, ev, err, EventoAlertaClimatica)
-	if s.Traslado.Alerta.Estado != AlertaNoOperable || s.Version != 2 {
+	if s.Traslado.Alerta.Estado != AlertaNoOperable || s.Version != 3 {
 		t.Fatalf("solicitud inesperada: %+v", s)
 	}
 }
@@ -275,6 +324,11 @@ func TestRequiereConsultaClima(t *testing.T) {
 	t.Run("hora ya pasada", func(t *testing.T) {
 		if reservada(t, time.Hour, alAeropuerto()).RequiereConsultaClima(ahora.Add(time.Hour)) {
 			t.Fatal("no se consulta para una hora que ya pasó")
+		}
+	})
+	t.Run("PENDIENTE también consulta (el consumidor puede llegar antes que la confirmación)", func(t *testing.T) {
+		if !pendiente(t, time.Hour, alAeropuerto()).RequiereConsultaClima(ahora) {
+			t.Fatal("un traslado PENDIENTE al aeropuerto dentro de las 6 h consulta el clima")
 		}
 	})
 	t.Run("traslado que ya no está PROGRAMADO", func(t *testing.T) {

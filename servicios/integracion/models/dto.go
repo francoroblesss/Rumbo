@@ -2,13 +2,15 @@ package models
 
 import "time"
 
-// Tipos del contrato público "Reservar traslado" (docs/contracts/traslados.yaml, 4.0.0).
+// Tipos del contrato público "Reservar traslado" (docs/contracts/traslados.yaml, 5.0.0).
 // Los nombres JSON son exactamente los del contrato; los campos opcionales son punteros con
 // omitempty, así "no vino" se distingue de "vino vacío" y no se responde nada que el contrato
 // no declare.
 
-// Estados del traslado que informa el contrato (EstadoTraslado). Una reserva nace PROGRAMADO.
+// Estados del traslado que informa el contrato (EstadoTraslado). Una reserva nace PENDIENTE y
+// pasa a PROGRAMADO cuando el resto de Rumbo se enteró (R-48, ADR-039).
 const (
+	EstadoPendiente    = "PENDIENTE"
 	EstadoProgramado   = "PROGRAMADO"
 	EstadoAsignado     = "ASIGNADO"
 	EstadoEnCurso      = "EN_CURSO"
@@ -19,7 +21,7 @@ const (
 )
 
 // EstadosTraslado lista los estados válidos para filtrar el listado.
-var EstadosTraslado = []string{EstadoProgramado, EstadoAsignado, EstadoEnCurso, EstadoCompletado,
+var EstadosTraslado = []string{EstadoPendiente, EstadoProgramado, EstadoAsignado, EstadoEnCurso, EstadoCompletado,
 	EstadoCancelado, EstadoNoRealizado, EstadoInterrumpido}
 
 // Ubicacion es un origen o un destino.

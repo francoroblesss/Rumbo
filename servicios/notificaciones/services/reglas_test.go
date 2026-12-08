@@ -144,6 +144,10 @@ func TestAvisosParaTrasladoCompletado(t *testing.T) {
 	verificar(t, avisos, esperado{idMensaje, aLaOrg, "Traslado completado", "Llegó «Cajas de repuestos» a Aeropuerto de Córdoba."})
 }
 
+// TestAvisosParaEstadoSinAviso: estado_cambiado con CANCELADO o PROGRAMADO no avisa. R-48
+// (ADR-039) depende de esto: un traslado cancelado siendo PENDIENTE publica solo su
+// estado_cambiado CANCELADO, y el paso PENDIENTE → PROGRAMADO publica estado_cambiado PROGRAMADO;
+// ninguno de los dos tiene que generar un aviso.
 func TestAvisosParaEstadoSinAviso(t *testing.T) {
 	for _, estado := range []string{"CANCELADO", "PROGRAMADO"} {
 		avisos, err := avisosPara(sobre(t, "operaciones.traslado.estado_cambiado", vista(estado, nil)))

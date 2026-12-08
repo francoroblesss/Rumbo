@@ -95,7 +95,7 @@ func main() {
 
 	publicador := adaptadormensajeria.NuevoPublicador(conexionRabbit)
 	defer publicador.Cerrar()
-	relay, err := mysql.NuevoRelay(db, publicador)
+	relay, err := mysql.NuevoRelay(db, publicador, solicitudes)
 	if err != nil {
 		terminar("no se pudo preparar el relay del outbox", err)
 	}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { condicionClima } from './formato'
+import { condicionClima, ESTADOS_TRASLADO, textoEstado } from './formato'
 import type { ClimaAeropuerto } from './tipos'
 
 // El ejemplo "operable" del contrato de clima; cada caso cambia lo que necesita.
@@ -44,5 +44,15 @@ describe('condicionClima', () => {
   })
   it('el viento gana a la lluvia', () => {
     expect(condicionClima(clima({ motivos: ['HIGH_WIND'], precipitacion_mm: 1.2 }))).toBe('VIENTO')
+  })
+})
+
+describe('estados del traslado', () => {
+  it('PENDIENTE tiene texto y está en los filtros, antes de PROGRAMADO (R-48)', () => {
+    expect(textoEstado('PENDIENTE')).toBe('Pendiente')
+    expect(ESTADOS_TRASLADO.map((e) => e.value)).toEqual(['PENDIENTE', 'PROGRAMADO', 'EN_CURSO', 'COMPLETADO', 'CANCELADO'])
+  })
+  it('un estado desconocido se muestra tal cual', () => {
+    expect(textoEstado('ASIGNADO')).toBe('ASIGNADO')
   })
 })

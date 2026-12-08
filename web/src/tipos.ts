@@ -42,8 +42,11 @@ export interface DiaDeFranjas {
   franjas: Franja[]
 }
 
-/** Estados del traslado que se producen en esta etapa (ADR-024); el resto existe en el contrato público. */
-export type EstadoTraslado = 'PROGRAMADO' | 'EN_CURSO' | 'COMPLETADO' | 'CANCELADO' | string
+/**
+ * Estados del traslado que se producen en esta etapa (ADR-024; PENDIENTE desde ADR-039, R-48);
+ * el resto existe en el contrato público.
+ */
+export type EstadoTraslado = 'PENDIENTE' | 'PROGRAMADO' | 'EN_CURSO' | 'COMPLETADO' | 'CANCELADO' | string
 
 export interface AlertaClimatica {
   estado: 'NO_OPERABLE' | 'NO_VERIFICADO'

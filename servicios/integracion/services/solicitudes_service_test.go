@@ -52,7 +52,7 @@ func TestCrearValidoReservaYGuardaLaCopia(t *testing.T) {
 	if err != nil {
 		t.Fatalf("no se esperaba error: %v", err)
 	}
-	if estado != http.StatusCreated || vista.Traslado == nil || vista.Traslado.Estado != models.EstadoProgramado {
+	if estado != http.StatusCreated || vista.Traslado == nil || vista.Traslado.Estado != models.EstadoPendiente {
 		t.Fatalf("respuesta inesperada: %d %+v", estado, vista)
 	}
 	l := cliente.Llamadas[0]
@@ -325,6 +325,29 @@ func TestAplicarEventoExternoActualizaLaCopia(t *testing.T) {
 	}
 	guardada, _ := repo.BuscarPorID(context.Background(), org, creada.ID)
 	if guardada.Version != 3 || guardada.Vista.Traslado.Estado != models.EstadoAsignado {
+		t.Fatalf("copia incorrecta: versión %d estado %s", guardada.Version, guardada.Vista.Traslado.Estado)
+	}
+}
+
+// TestPendienteAProgramadoPorEvento: la copia nace PENDIENTE (el 201 de Operaciones) y pasa a
+// PROGRAMADO con el estado_cambiado v2 que publica el relay (R-48, ADR-039). El evento de la
+// reserva (v1), que llega después, no la pisa.
+func TestPendienteAProgramadoPorEvento(t *testing.T) {
+	s, repo, _ := nuevoServicio()
+	creada := crearReserva(t, s)
+	if guardada, _ := repo.BuscarPorID(context.Background(), org, creada.ID); guardada.Vista.Traslado.Estado != models.EstadoPendiente {
+		t.Fatalf("la copia nace %s, se esperaba PENDIENTE", guardada.Vista.Traslado.Estado)
+	}
+	for _, ev := range []struct {
+		version int64
+		estado  string
+	}{{1, models.EstadoPendiente}, {2, models.EstadoProgramado}} {
+		if err := s.AplicarEvento(context.Background(), sobre(t, creada.ID, ev.version, "externo", ev.estado)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	guardada, _ := repo.BuscarPorID(context.Background(), org, creada.ID)
+	if guardada.Version != 2 || guardada.Vista.Traslado.Estado != models.EstadoProgramado {
 		t.Fatalf("copia incorrecta: versión %d estado %s", guardada.Version, guardada.Vista.Traslado.Estado)
 	}
 }

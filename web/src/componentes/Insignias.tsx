@@ -2,16 +2,27 @@ import { Badge, Group, Tooltip } from '@mantine/core'
 import { textoEstado } from '../formato'
 
 const COLOR_ESTADO: Record<string, string> = {
+  PENDIENTE: 'orange',
   PROGRAMADO: 'blue',
   EN_CURSO: 'violet',
   COMPLETADO: 'green',
   CANCELADO: 'gray',
 }
 
-/** Estado del traslado con su texto en español. */
+/** Estado del traslado con su texto en español. PENDIENTE explica en un tooltip por qué (R-48). */
 export function EstadoTraslado({ estado }: { estado: string | undefined }) {
   if (!estado) return null
-  return <Badge color={COLOR_ESTADO[estado] ?? 'gray'}>{textoEstado(estado)}</Badge>
+  const insignia = (
+    <Badge color={COLOR_ESTADO[estado] ?? 'gray'} tabIndex={estado === 'PENDIENTE' ? 0 : undefined}>
+      {textoEstado(estado)}
+    </Badge>
+  )
+  if (estado !== 'PENDIENTE') return insignia
+  return (
+    <Tooltip label="Reservado: el resto de Rumbo todavía no se enteró. Pasa solo a Programado." withArrow multiline w={260}>
+      {insignia}
+    </Tooltip>
+  )
 }
 
 /** Alerta climática: roja si el aeropuerto no está operable (motivos en el tooltip), amarilla si no se verificó. */

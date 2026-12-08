@@ -1,7 +1,7 @@
 # ADR-024 — Alcance implementado para la Presentación Grupal
 
 - **Fecha:** 2026-11-06
-- **Estado:** aceptada
+- **Estado:** aceptada — el **ciclo reducido del traslado** queda **reemplazado parcialmente por [ADR-039](ADR-039-traslado-pendiente.md)**: empieza en `PENDIENTE` (`PENDIENTE → PROGRAMADO → EN_CURSO → COMPLETADO`, o `CANCELADO`). El resto sigue vigente.
 - **Reemplaza parcialmente a:** [ADR-001](ADR-001-limites-de-los-servicios.md) (Recursos queda sin funcionalidad en esta etapa), [ADR-011](ADR-011-busqueda.md) (filtros de la búsqueda) y [ADR-012](ADR-012-consumo-clima.md) (la consulta "al aceptar" deja de existir; dónde se consulta ahora está en [ADR-025](ADR-025-clima-en-las-reservas.md)).
 
 ## Contexto

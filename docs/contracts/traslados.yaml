@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Rumbo — Reservar traslado
-  version: 4.0.1
+  version: 5.0.0
   description: |
     Capacidad publicada por Rumbo para que un sistema externo **reserve el traslado de una cosa
     desde un origen hasta un destino** en una franja horaria, y siga su resultado.
@@ -9,8 +9,10 @@ info:
     **Autoservicio, sin negociación:** cada operación tiene una respuesta definitiva en el
     momento, sin que nadie de Rumbo ni del consumidor tenga que intervenir:
     1. `GET /disponibilidad` dice qué franjas de un día tienen lugar para la carga;
-    2. `POST /traslados` reserva una franja: `201` con el traslado `PROGRAMADO` (es un
-       compromiso de Rumbo) o `409 SIN_DISPONIBILIDAD` si la franja ya no tiene lugar;
+    2. `POST /traslados` reserva una franja: `201` con el traslado `PENDIENTE` (la franja ya
+       es tuya y Rumbo se comprometió) o `409 SIN_DISPONIBILIDAD` si la franja ya no tiene lugar.
+       En menos de un segundo, cuando el resto de Rumbo se enteró de la reserva, pasa solo a
+       `PROGRAMADO` (si Rumbo tiene un problema interno, puede tardar más: la reserva no se pierde);
     3. `GET /traslados/{id}` y `GET /traslados?actualizado_desde=` informan el avance;
     4. `POST /traslados/{id}/cancelacion` cancela en el momento si el traslado no empezó.
 
@@ -19,7 +21,8 @@ info:
 
     **Las rutas no llevan versión**: la versión del contrato es la de este documento
     (`info.version`) y cada cambio queda en el historial de `docs/contracts/README.md`
-    (ADR-019). Reemplaza a la versión 3.0.0 (`traslados-v3.yaml`, ADR-021).
+    (ADR-019). Reemplaza a la versión 4.0.1 (`traslados-v4.yaml`): suma el estado `PENDIENTE`
+    (ADR-039).
     Documentación completa: `docs/contracts/README.md`.
 servers:
   - url: http://localhost:4010
@@ -154,8 +157,11 @@ paths:
         franja que empieza en `franja_inicio` (uno de los `inicio` de `GET /disponibilidad`).
 
         La respuesta es definitiva:
-        - `201`: reservado. El traslado queda `PROGRAMADO` y Rumbo se compromete a que la cosa
-          llegue antes de `franja.fin`.
+        - `201`: reservado. Rumbo se compromete a que la cosa llegue antes de `franja.fin`. El
+          traslado se informa `PENDIENTE` hasta que el resto de Rumbo se entera de la reserva
+          (normalmente, menos de un segundo) y después `PROGRAMADO`. Reintentar con la misma
+          `Idempotency-Key` devuelve la misma respuesta (`PENDIENTE`); el estado actual se
+          consulta con `GET /traslados/{id}`.
         - `409 SIN_DISPONIBILIDAD`: la franja ya no tiene lugar para esta carga. Consultar la
           disponibilidad y elegir otra franja (con otra `Idempotency-Key`).
         - `422`: datos inválidos o una regla de negocio (ver `codigo`).
@@ -217,8 +223,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/TrasladoReservado'
               examples:
-                programado:
-                  $ref: '#/components/examples/TrasladoProgramado'
+                pendiente:
+                  $ref: '#/components/examples/TrasladoPendiente'
         '400':
           $ref: '#/components/responses/PedidoInvalido'
         '401':
@@ -332,6 +338,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/TrasladoReservado'
               examples:
+                pendiente:
+                  $ref: '#/components/examples/TrasladoPendiente'
                 programado:
                   $ref: '#/components/examples/TrasladoProgramado'
                 completado:
@@ -359,8 +367,9 @@ paths:
       operationId: cancelarTraslado
       summary: Cancelar un traslado
       description: |
-        Cancela en el momento un traslado que todavía no empezó (`PROGRAMADO` o `ASIGNADO`): pasa
-        a `CANCELADO` y el lugar de la franja queda libre. No requiere aprobación de nadie.
+        Cancela en el momento un traslado que todavía no empezó (`PENDIENTE`, `PROGRAMADO` o
+        `ASIGNADO`): pasa a `CANCELADO` y el lugar de la franja queda libre. No requiere
+        aprobación de nadie.
 
         - Con **menos de 24 h** antes del fin de la franja, la cancelación se aplica igual y queda
           marcada como `cancelacion.tardia = true` (Rumbo la registra para su operación).
@@ -568,9 +577,10 @@ components:
 
     EstadoTraslado:
       type: string
-      enum: [PROGRAMADO, ASIGNADO, EN_CURSO, COMPLETADO, CANCELADO, NO_REALIZADO, INTERRUMPIDO]
+      enum: [PENDIENTE, PROGRAMADO, ASIGNADO, EN_CURSO, COMPLETADO, CANCELADO, NO_REALIZADO, INTERRUMPIDO]
       description: |
-        - `PROGRAMADO`: reservado; Rumbo se comprometió a la franja.
+        - `PENDIENTE`: reservado (la franja ya está tomada), pero el resto de Rumbo todavía no se enteró. Pasa solo a `PROGRAMADO`, normalmente en menos de un segundo. Se puede cancelar.
+        - `PROGRAMADO`: reservado; Rumbo se comprometió a la franja y ya lo está planificando.
         - `ASIGNADO`: ya tiene chofer y vehículo. No se produce en esta versión de Rumbo (ADR-024); el consumidor puede ignorarlo.
         - `EN_CURSO`: el traslado salió (en esta versión lo marca el operador).
         - `COMPLETADO`: la cosa llegó al destino. Final.
@@ -870,8 +880,33 @@ components:
             codigo: TIEMPO_AGOTADO
 
   examples:
+    TrasladoPendiente:
+      summary: Recién reservado (el 201)
+      value:
+        id: sol-7f3a9c
+        referencia_externa: TRF-2026-00123
+        estado: PENDIENTE
+        cosa:
+          descripcion: Cajas de mercadería seca
+          cantidad: 20
+          peso_kg: 350
+          volumen_m3: 2.5
+        origen:
+          nombre: Sucursal Centro
+          direccion: Av. Colón 1234, Córdoba
+          contacto: Depósito — 351 555-0101
+        destino:
+          nombre: Sucursal Cerro
+          direccion: Av. Rafael Núñez 4500, Córdoba
+          contacto: Recepción — 351 555-0202
+        observaciones: Entrar por el portón de carga.
+        franja:
+          inicio: '2026-11-20T10:00:00-03:00'
+          fin: '2026-11-20T12:00:00-03:00'
+        creado_en: '2026-11-19T08:30:00-03:00'
+        actualizado_en: '2026-11-19T08:30:00-03:00'
     TrasladoProgramado:
-      summary: Recién reservado
+      summary: Programado (el resto de Rumbo ya se enteró de la reserva)
       value:
         id: sol-7f3a9c
         referencia_externa: TRF-2026-00123
@@ -894,7 +929,7 @@ components:
           inicio: '2026-11-20T10:00:00-03:00'
           fin: '2026-11-20T12:00:00-03:00'
         creado_en: '2026-11-19T08:30:00-03:00'
-        actualizado_en: '2026-11-19T08:30:00-03:00'
+        actualizado_en: '2026-11-19T08:30:01-03:00'
     TrasladoCompletado:
       summary: Completado con demora
       value:

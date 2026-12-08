@@ -290,12 +290,24 @@ func (t *transaccion) AgregarAlOutbox(ctx context.Context, exchange, routingKey 
 	if err != nil {
 		return fmt.Errorf("serializar contexto de traza: %w", err)
 	}
-	if _, err := t.tx.ExecContext(ctx, `INSERT INTO outbox (mensaje_id, exchange_nombre, routing_key, sobre,
-		contexto_traza, creado_en) VALUES (?, ?, ?, ?, ?, ?)`,
-		sobre.ID, exchange, routingKey, string(cuerpo), string(contexto), time.Now().UTC()); err != nil {
+	if _, err := t.tx.ExecContext(ctx, `INSERT INTO outbox (mensaje_id, exchange_nombre, routing_key, agregado_id,
+		sobre, contexto_traza, creado_en) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		sobre.ID, exchange, routingKey, sobre.AgregadoID, string(cuerpo), string(contexto), time.Now().UTC()); err != nil {
 		return fmt.Errorf("agregar al outbox: %w", err)
 	}
 	return nil
+}
+
+// DescartarEventosPendientes marca descartado_en en los eventos sin publicar de la solicitud
+// (R-48, ADR-039). Usa el índice (agregado_id, publicado_en): bloquea solo las filas de esa
+// solicitud. Se llama con la solicitud ya bloqueada, que es lo que la ordena contra el relay.
+func (t *transaccion) DescartarEventosPendientes(ctx context.Context, agregadoID string, ahora time.Time) (int64, error) {
+	res, err := t.tx.ExecContext(ctx, `UPDATE outbox SET descartado_en = ?
+		WHERE agregado_id = ? AND publicado_en IS NULL AND descartado_en IS NULL`, ahora.UTC(), agregadoID)
+	if err != nil {
+		return 0, fmt.Errorf("descartar eventos pendientes: %w", err)
+	}
+	return res.RowsAffected()
 }
 
 const columnasFranja = `inicio, fin, cupo_traslados, cupo_kg, traslados_reservados, kg_reservados`

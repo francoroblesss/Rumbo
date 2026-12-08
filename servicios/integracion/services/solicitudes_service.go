@@ -84,8 +84,9 @@ func (s *SolicitudesService) ahora() time.Time {
 }
 
 // Crear reserva un traslado en una franja. La respuesta es definitiva en el momento: 201 con el
-// traslado PROGRAMADO, o el rechazo de Operaciones (409 SIN_DISPONIBILIDAD, 422…). No hay
-// estado intermedio ni decisión manual (ADR-021).
+// traslado PENDIENTE, o el rechazo de Operaciones (409 SIN_DISPONIBILIDAD, 422…). No hay
+// decisión manual (ADR-021). El paso a PROGRAMADO llega por el evento estado_cambiado, que
+// actualiza esta copia e invalida la caché (R-48, ADR-039).
 func (s *SolicitudesService) Crear(ctx context.Context, org, claveIdem string, cuerpoCrudo []byte) (models.VistaSolicitud, int, error) {
 	var pedido models.PedidoTraslado
 	if err := json.Unmarshal(cuerpoCrudo, &pedido); err != nil {

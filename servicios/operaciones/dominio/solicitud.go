@@ -53,6 +53,8 @@ type DatosSolicitud struct {
 // un lugar de la franja y deja la solicitud ya aceptada, con su traslado comprometido a llegar
 // antes del fin de la franja. No hay revisión del operador ni contrapropuesta: la respuesta es
 // definitiva en el momento (ADR-021). Si la franja no tiene lugar, no se crea nada.
+// El traslado nace PENDIENTE: pasa a PROGRAMADO cuando el broker confirma el evento de la reserva
+// (ConfirmarProgramacion, R-48, ADR-039).
 // palabras son las de AEROPUERTO_PALABRAS: con ellas se marca qué extremo es el aeropuerto
 // (R-46, ADR-025), sin llamadas externas.
 func NuevaReservaExterna(id, idTraslado, organizacionID string, d DatosSolicitud, franja *Franja, palabras []string, ahora time.Time) (*Solicitud, Evento, error) {
@@ -75,7 +77,7 @@ func NuevaReservaExterna(id, idTraslado, organizacionID string, d DatosSolicitud
 		Estado:            SolicitudAceptada,
 		Traslado: &Traslado{
 			ID:                      idTraslado,
-			Estado:                  TrasladoProgramado,
+			Estado:                  TrasladoPendiente,
 			HoraLlegadaComprometida: franja.Fin,
 			FranjaInicio:            &inicio,
 			AeropuertoExtremo:       ExtremoAeropuerto(d.Desde, d.Hasta, palabras),
@@ -109,26 +111,55 @@ func (u Ubicacion) completa() bool {
 	return strings.TrimSpace(u.Nombre) != "" && strings.TrimSpace(u.Direccion) != ""
 }
 
+// ResultadoCancelacion es lo que la cancelación le pide a la aplicación: qué evento escribir y si
+// hay que descartar los eventos de la solicitud que todavía no salieron del outbox.
+type ResultadoCancelacion struct {
+	Evento              Evento
+	DescartarPendientes bool
+}
+
 // Cancelar cancela el traslado de una reserva (R-45, R-17). Se aplica en el momento y la
 // cancelación queda siempre APROBADA: nadie tiene que aprobarla (ADR-021). Si faltan menos de
 // 24 h queda marcada como tardía, para que el operador se entere. Un traslado iniciado o
 // terminado no se cancela.
-func (s *Solicitud) Cancelar(motivo string, ahora time.Time) (Evento, error) {
+//
+// Un traslado PENDIENTE se cancela igual, pero nadie se enteró de él (R-48): se descartan los
+// eventos que no salieron (la reserva) y, en lugar de operaciones.cancelacion.registrada (que
+// genera avisos), se escribe operaciones.traslado.estado_cambiado con CANCELADO, que no genera
+// avisos y deja consistentes la copia de Integración y el índice de búsqueda (ADR-039).
+func (s *Solicitud) Cancelar(motivo string, ahora time.Time) (ResultadoCancelacion, error) {
 	if strings.TrimSpace(motivo) == "" {
-		return "", ErrDatosInvalidos
+		return ResultadoCancelacion{}, ErrDatosInvalidos
 	}
 	if s.Estado != SolicitudAceptada || s.Traslado == nil || !s.Traslado.cancelable() {
-		return "", ErrEstadoNoPermite
+		return ResultadoCancelacion{}, ErrEstadoNoPermite
 	}
+	pendiente := s.Traslado.Estado == TrasladoPendiente
 	s.Cancelacion = &Cancelacion{Estado: CancelacionAprobada, Motivo: motivo, SolicitadaEn: ahora,
 		Tardia: s.Traslado.HoraLlegadaComprometida.Sub(ahora) < PlazoCancelacion}
 	s.Traslado.Estado = TrasladoCancelado
 	s.tocar(ahora)
-	return EventoCancelacionRegistrada, nil
+	if pendiente {
+		return ResultadoCancelacion{Evento: EventoTrasladoEstado, DescartarPendientes: true}, nil
+	}
+	return ResultadoCancelacion{Evento: EventoCancelacionRegistrada}, nil
+}
+
+// ConfirmarProgramacion pasa el traslado de PENDIENTE a PROGRAMADO cuando el broker confirmó el
+// evento de la reserva (R-48). Devuelve false si no hay nada que hacer: el traslado ya no está
+// PENDIENTE (se canceló antes, o es una publicación repetida). Así es idempotente.
+func (s *Solicitud) ConfirmarProgramacion(ahora time.Time) (Evento, bool) {
+	if s.Traslado == nil || s.Traslado.Estado != TrasladoPendiente {
+		return "", false
+	}
+	s.Traslado.Estado = TrasladoProgramado
+	s.tocar(ahora)
+	return EventoTrasladoEstado, true
 }
 
 // IniciarTraslado marca que el traslado salió: PROGRAMADO → EN_CURSO (R-47). En esta etapa lo
-// hace el operador desde la web, en lugar del chofer (ADR-024).
+// hace el operador desde la web, en lugar del chofer (ADR-024). Un traslado PENDIENTE no sale:
+// nadie se enteró de él todavía (R-48).
 func (s *Solicitud) IniciarTraslado(ahora time.Time) (Evento, error) {
 	if s.Traslado == nil || s.Traslado.Estado != TrasladoProgramado {
 		return "", ErrEstadoNoPermite
@@ -168,10 +199,11 @@ func (s *Solicitud) RegistrarAlertaClimatica(alerta AlertaClimatica, ahora time.
 }
 
 // RequiereConsultaClima indica si corresponde consultar el clima (R-46): el traslado va o viene
-// del aeropuerto, todavía no salió (PROGRAMADO) y su hora comprometida cae dentro de las
-// próximas 6 h.
+// del aeropuerto, está reservado y todavía no salió (PENDIENTE o PROGRAMADO) y su hora
+// comprometida cae dentro de las próximas 6 h. PENDIENTE cuenta porque el consumidor del clima
+// puede recibir el evento de la reserva antes de que el relay confirme el paso a PROGRAMADO.
 func (s *Solicitud) RequiereConsultaClima(ahora time.Time) bool {
-	return s.Traslado != nil && s.Traslado.AeropuertoExtremo != nil && s.Traslado.Estado == TrasladoProgramado &&
+	return s.Traslado != nil && s.Traslado.AeropuertoExtremo != nil && s.Traslado.reservado() &&
 		DentroDeVentanaClima(s.Traslado.HoraLlegadaComprometida, ahora)
 }
 
@@ -179,4 +211,9 @@ func (s *Solicitud) RequiereConsultaClima(ahora time.Time) bool {
 func (s *Solicitud) tocar(ahora time.Time) {
 	s.Version++
 	s.ActualizadoEn = ahora
+}
+
+// ReservadoSinSalir indica si el traslado está PENDIENTE o PROGRAMADO (la regla de clima, R-46).
+func (s *Solicitud) ReservadoSinSalir() bool {
+	return s.Traslado != nil && s.Traslado.reservado()
 }

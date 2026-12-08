@@ -53,13 +53,14 @@ export function hoy(): string {
 }
 
 const TEXTO_ESTADO: Record<string, string> = {
+  PENDIENTE: 'Pendiente',
   PROGRAMADO: 'Programado',
   EN_CURSO: 'En curso',
   COMPLETADO: 'Completado',
   CANCELADO: 'Cancelado',
 }
 
-/** Estados del traslado que se producen en esta etapa (ADR-024), para los filtros. */
+/** Estados del traslado que se producen en esta etapa (ADR-024 y ADR-039), para los filtros. */
 export const ESTADOS_TRASLADO = Object.entries(TEXTO_ESTADO).map(([value, label]) => ({ value, label }))
 
 /** Texto en español del estado del traslado. */

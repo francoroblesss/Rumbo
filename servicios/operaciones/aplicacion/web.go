@@ -18,10 +18,10 @@ import (
 // TamanioMaximo es el tamaño de página máximo (§11.1).
 const TamanioMaximo = 100
 
-// estadosListables son los estados del traslado que se producen en esta etapa (ADR-024): los
-// únicos que acepta el filtro del listado.
+// estadosListables son los estados del traslado que se producen en esta etapa (ADR-024, y
+// PENDIENTE desde ADR-039): los únicos que acepta el filtro del listado y de la búsqueda.
 var estadosListables = map[dominio.EstadoTraslado]bool{
-	dominio.TrasladoProgramado: true, dominio.TrasladoEnCurso: true,
+	dominio.TrasladoPendiente: true, dominio.TrasladoProgramado: true, dominio.TrasladoEnCurso: true,
 	dominio.TrasladoCompletado: true, dominio.TrasladoCancelado: true,
 }
 

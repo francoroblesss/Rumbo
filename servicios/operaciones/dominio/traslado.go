@@ -26,7 +26,12 @@ func DentroDeVentanaClima(hora, ahora time.Time) bool {
 }
 
 // cancelable indica si el traslado todavía no empezó ni terminó (R-17, R-47: un traslado
-// EN_CURSO ya no se cancela).
+// EN_CURSO ya no se cancela). Un traslado PENDIENTE también: la franja ya está tomada (R-48).
 func (t *Traslado) cancelable() bool {
-	return t.Estado == TrasladoProgramado || t.Estado == TrasladoAsignado
+	return t.Estado == TrasladoPendiente || t.Estado == TrasladoProgramado || t.Estado == TrasladoAsignado
+}
+
+// reservado indica si el traslado está reservado y todavía no salió: PENDIENTE o PROGRAMADO.
+func (t *Traslado) reservado() bool {
+	return t.Estado == TrasladoPendiente || t.Estado == TrasladoProgramado
 }

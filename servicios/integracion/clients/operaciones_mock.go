@@ -50,7 +50,7 @@ func (m *OperacionesMock) Reservar(_ context.Context, org, claveIdem string, ped
 	return models.VistaSolicitud{
 		ID: fmt.Sprintf("sol-%d", n), ReferenciaExterna: pedido.ReferenciaExterna, Estado: "ACEPTADA",
 		Cosa: pedido.Cosa, Origen: pedido.Origen, Destino: pedido.Destino, Observaciones: pedido.Observaciones,
-		Traslado: &models.Traslado{ID: fmt.Sprintf("tra-%d", n), Estado: models.EstadoProgramado,
+		Traslado: &models.Traslado{ID: fmt.Sprintf("tra-%d", n), Estado: models.EstadoPendiente,
 			HoraLlegadaComprometida: fin, Franja: &models.Franja{Inicio: inicio, Fin: fin}},
 		Version: 1, CreadoEn: inicio.Add(-24 * time.Hour), ActualizadoEn: inicio.Add(-24 * time.Hour),
 	}, nil

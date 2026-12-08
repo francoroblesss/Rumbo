@@ -73,12 +73,17 @@ Base: `OPERACIONES_URL` (en Docker, `http://operaciones:8082`). Headers: `X-Corr
 | Método y ruta | Cuerpo | Respuesta |
 | --- | --- | --- |
 | `GET /internas/disponibilidad?fecha=AAAA-MM-DD&peso_kg=` | — | `200 {"fecha", "franjas": [{"inicio", "fin", "disponible", "traslados_disponibles", "kg_disponibles"}]}` · `422 DATOS_INVALIDOS` (fecha mal formada o fuera del período reservable) |
-| `POST /internas/reservas` | El cuerpo de `POST /traslados` del contrato público (`cosa`, `origen`, `destino`, `franja_inicio`, opcionales) | `201` con la **vista de solicitud** (§6), ya `ACEPTADA` con su traslado `PROGRAMADO` y `traslado.franja` · `409 SIN_DISPONIBILIDAD` / `CLAVE_IDEMPOTENCIA_REUTILIZADA` · `422 DATOS_INVALIDOS` / `ANTICIPACION_INSUFICIENTE` / `HORARIO_EN_EL_PASADO` / `EXCEDE_CAPACIDAD` |
+| `POST /internas/reservas` | El cuerpo de `POST /traslados` del contrato público (`cosa`, `origen`, `destino`, `franja_inicio`, opcionales) | `201` con la **vista de solicitud** (§6), ya `ACEPTADA` con su traslado **`PENDIENTE`** (versión 1) y `traslado.franja` · `409 SIN_DISPONIBILIDAD` / `CLAVE_IDEMPOTENCIA_REUTILIZADA` · `422 DATOS_INVALIDOS` / `ANTICIPACION_INSUFICIENTE` / `HORARIO_EN_EL_PASADO` / `EXCEDE_CAPACIDAD` |
 | `POST /internas/solicitudes/{id}/cancelacion` | `{"motivo": "texto"}` | `200` con la vista (traslado `CANCELADO`, `cancelacion.tardia`) · `404` · `409 ESTADO_NO_PERMITE_OPERACION` · `422` |
 
 - La reserva corre en **una transacción** (ADR-022): clave de idempotencia → validar la franja → bloquear la franja (`FOR UPDATE`) → descontar el lugar → crear la solicitud y el traslado → outbox (`operaciones.solicitud.aceptada`, versión 1) → guardar la respuesta de la clave.
 - Operaciones guarda la `Idempotency-Key` por organización y endpoint (`reserva`, `cancelacion`) **en la misma transacción**: un reintento devuelve la respuesta original (también el `201`) aunque la franja se haya llenado.
 - Cancelar una reserva externa nunca queda pendiente de aprobación: devuelve el lugar a la franja en la misma transacción.
+- **Traslado `PENDIENTE` (R-48, [ADR-039](adr/ADR-039-traslado-pendiente.md)):**
+  - El `201` (y su reintento con la misma clave) dice `PENDIENTE`.
+  - El relay, en la misma transacción en la que marca publicado el `operaciones.solicitud.aceptada`, pasa el traslado a `PROGRAMADO` (versión 2) y agrega `operaciones.traslado.estado_cambiado`. Integración se entera por ese evento.
+  - Cancelar un traslado `PENDIENTE` marca `descartado_en` en sus eventos sin publicar y escribe `estado_cambiado` (`CANCELADO`) en lugar de `cancelacion.registrada`: **ningún aviso**.
+  - Orden de bloqueos, el mismo en todas las transacciones: **solicitud → franja → outbox**. El relay bloquea las solicitudes de los `aceptada` de su lote antes de tomar las filas del outbox.
 - Operaciones verifica que la solicitud sea de `X-Rumbo-Organizacion` (si no, `404`).
 - Los errores 4xx traen el `codigo` del contrato público: Integración los reenvía tal cual. Un 5xx, un timeout o el breaker abierto son `503 SERVICIO_NO_DISPONIBLE` con `Retry-After: 30`.
 
@@ -142,14 +147,14 @@ Todos llevan en `datos` la **vista completa de la solicitud** (§6) más `organi
 | `tipo` | Cuándo |
 | --- | --- |
 | `operaciones.solicitud.recibida` (no se publica desde ADR-024) | Se registró una solicitud (externa o interna) |
-| `operaciones.solicitud.aceptada` | El operador la aceptó, el cliente aceptó la contrapropuesta o **un sistema externo reservó una franja** (versión 1, ya con el traslado). Se crea el traslado |
+| `operaciones.solicitud.aceptada` | El operador la aceptó, el cliente aceptó la contrapropuesta o **un sistema externo reservó una franja** (versión 1, ya con el traslado, `PENDIENTE` desde ADR-039). Se crea el traslado. Si el traslado se cancela antes de que salga, **se descarta** y no se publica (R-48) |
 | `operaciones.solicitud.contrapropuesta` (no se publica desde ADR-024) | El operador propuso un horario |
 | `operaciones.solicitud.rechazada` (no se publica desde ADR-024) | El operador la rechazó |
 | `operaciones.solicitud.rechazada_por_cliente` (no se publica desde ADR-024) | El cliente rechazó la contrapropuesta |
 | `operaciones.solicitud.vencida` (no se publica desde ADR-024) | La contrapropuesta venció sin respuesta (estado `RECHAZADA_POR_CLIENTE`) |
 | `operaciones.solicitud.cancelada` (no se publica desde ADR-024) | Se canceló antes de ser aceptada |
-| `operaciones.cancelacion.registrada` | Se pidió cancelar un traslado aceptado (aprobada directamente o `PENDIENTE_APROBACION`) |
-| `operaciones.traslado.estado_cambiado` | Cambió el estado del traslado (incluida una cancelación aprobada) o su demora |
+| `operaciones.cancelacion.registrada` | Se pidió cancelar un traslado aceptado (aprobada directamente o `PENDIENTE_APROBACION`). **No se escribe si el traslado estaba `PENDIENTE`** (R-48): en su lugar, `estado_cambiado` con `CANCELADO` |
+| `operaciones.traslado.estado_cambiado` | Cambió el estado del traslado (incluida una cancelación aprobada) o su demora. Desde ADR-039 también `PENDIENTE` → `PROGRAMADO` (versión 2, lo escribe el relay al confirmar la publicación de la reserva) y la cancelación de un traslado `PENDIENTE` |
 | `operaciones.traslado.alerta_climatica` | La regla de clima (D9) marcó o actualizó una alerta |
 
 ```json
@@ -189,7 +194,7 @@ Es la misma forma que `SolicitudTraslado` del contrato público (`docs/contracts
 ```
 - Los campos ausentes van como `null` u omitidos.
 - `traslado.alerta_climatica.estado` puede ser `NO_OPERABLE` (con `motivos`) o `NO_VERIFICADO` (el servicio de clima no respondió).
-- Al aceptar, el traslado se crea en estado **`PROGRAMADO`** con la hora comprometida (la asignación a un recorrido es posterior).
+- Al aceptar, el traslado se crea en estado **`PENDIENTE`** con la hora comprometida y pasa a **`PROGRAMADO`** cuando el broker confirma el evento de la reserva (R-48, ADR-039). La asignación a un recorrido es posterior.
 - `traslado.franja` existe solo en las reservas externas; ahí `hora_llegada_comprometida` es el fin de la franja.
 - `cancelacion.tardia` es `true` si se pidió con menos de 24 h. En una reserva externa la cancelación siempre queda `APROBADA`; `PENDIENTE_APROBACION` solo existe para las solicitudes de la web.
 
@@ -214,7 +219,7 @@ Todos los servicios Gin registran automáticamente, con `observabilidad.Instrume
 | --- | --- | --- | --- |
 | `rumbo_mensajes_procesados_total` | contador | `cola`, `resultado` (`ok`, `reintento`, `dlq`) | `comun/mensajeria` |
 | `rumbo_mensajes_publicados_total` | contador | `exchange`, `tipo`, `resultado` | `comun/mensajeria` |
-| `rumbo_outbox_pendientes` | gauge | `servicio` | Operaciones (Integración ya no tiene pendientes de envío, ADR-021) |
+| `rumbo_outbox_pendientes` | gauge | `servicio` | Operaciones (Integración ya no tiene pendientes de envío, ADR-021). No cuenta los descartados (ADR-039): mientras es mayor que 0 por una reserva, ese traslado está `PENDIENTE` (panel 6) |
 | `rumbo_cache_operaciones_total` | contador | `cache`, `resultado` (`hit`, `miss`, `error`) | Integración (Memcached; TTL de 10 min con `CACHE_TTL_SOLICITUDES`, [ADR-038](adr/ADR-038-ttl-de-la-cache-de-integracion.md)), Operaciones (clima) |
 | `rumbo_circuito_estado` | gauge observable (0 cerrado, 1 semiabierto, 2 abierto): se lee del breaker en cada exportación, con `observabilidad.EstadoCircuito` | `dependencia` | Integración, Operaciones |
 | `rumbo_logs_descartados_total` | contador | `motivo` (`cola_llena`, `mysql`) | Todos (`comun/observabilidad`, ADR-023) |
@@ -284,14 +289,14 @@ Reemplaza a la API del operador de §4.2 (ADR-024). En Operaciones; por el gatew
 | Método y ruta (en Operaciones) | Roles | Cuerpo / parámetros | Respuesta |
 | --- | --- | --- | --- |
 | `GET /franjas?fecha=AAAA-MM-DD` | `operador`, `administrador` | `fecha` obligatoria, entre hoy y hoy + `FRANJA_HORIZONTE_DIAS` (si no, `422 DATOS_INVALIDOS`). No aplica la anticipación: el operador ve también las franjas de hoy que ya empezaron | `200 {"fecha", "franjas": [{"inicio", "fin", "cupo_traslados", "traslados_reservados", "cupo_kg", "kg_reservados"}]}`, todas las franjas del calendario de ese día, en orden. Una franja sin reservas sale con `0` reservados |
-| `GET /solicitudes?fecha=&estado_traslado=&organizacion_id=&pagina=&tamanio=` | `operador`, `administrador`, `cliente` | Todos opcionales. `fecha`: día de inicio de la franja. `estado_traslado`: `PROGRAMADO`, `EN_CURSO`, `COMPLETADO` o `CANCELADO` (otro valor, `422`). `organizacion_id`: solo para operador y administrador; **al cliente se le fuerza la suya** y el parámetro se ignora | Página de **vistas de solicitud** (§6), ordenadas por inicio de la franja y después por `creado_en` |
+| `GET /solicitudes?fecha=&estado_traslado=&organizacion_id=&pagina=&tamanio=` | `operador`, `administrador`, `cliente` | Todos opcionales. `fecha`: día de inicio de la franja. `estado_traslado`: `PENDIENTE`, `PROGRAMADO`, `EN_CURSO`, `COMPLETADO` o `CANCELADO` (otro valor, `422`). `organizacion_id`: solo para operador y administrador; **al cliente se le fuerza la suya** y el parámetro se ignora | Página de **vistas de solicitud** (§6), ordenadas por inicio de la franja y después por `creado_en` |
 | `GET /solicitudes/{id}` | `operador`, `administrador`, `cliente` | — | Vista (§6). `404` si no existe o, para el cliente, si es de otra organización |
-| `POST /solicitudes/{id}/estado` | `operador`, `administrador` | `{"estado": "EN_CURSO" \| "COMPLETADO"}` | `200` vista. Transiciones válidas: `PROGRAMADO` → `EN_CURSO` y `EN_CURSO` → `COMPLETADO` (este setea `traslado.finalizado_en`). Si el traslado **ya está** en el estado pedido: `200` con la vista y sin evento (reintento seguro). Cualquier otra: `409 ESTADO_NO_PERMITE_OPERACION`. Otro valor: `422`. Al pasar a `EN_CURSO` aplica la regla de clima (§13.3). Evento `operaciones.traslado.estado_cambiado` (y `operaciones.traslado.alerta_climatica` si la regla dejó una alerta) |
-| `POST /solicitudes/{id}/cancelacion` | `cliente` (de su organización), `operador`, `administrador` | `Idempotency-Key` obligatorio (si falta, `422`); `{"motivo": "texto"}` | `200` vista con el traslado `CANCELADO` y `cancelacion` (`APROBADA`, `tardia` si faltan menos de 24 h). Es **el mismo caso de uso** que `POST /internas/solicitudes/{id}/cancelacion` (§4.1): se aplica en el momento y devuelve el lugar a la franja en la misma transacción (R-45). La clave se guarda con la organización **de la solicitud** y el endpoint `cancelacion`. `404` · `409 ESTADO_NO_PERMITE_OPERACION` (traslado `EN_CURSO`, `COMPLETADO` o ya `CANCELADO`) · `409 CLAVE_IDEMPOTENCIA_REUTILIZADA` · `422`. Evento `operaciones.cancelacion.registrada` |
+| `POST /solicitudes/{id}/estado` | `operador`, `administrador` | `{"estado": "EN_CURSO" \| "COMPLETADO"}` | `200` vista. Transiciones válidas: `PROGRAMADO` → `EN_CURSO` y `EN_CURSO` → `COMPLETADO` (este setea `traslado.finalizado_en`). Un traslado `PENDIENTE` no se inicia (R-48): `409`. Si el traslado **ya está** en el estado pedido: `200` con la vista y sin evento (reintento seguro). Cualquier otra: `409 ESTADO_NO_PERMITE_OPERACION`. Otro valor: `422`. Al pasar a `EN_CURSO` aplica la regla de clima (§13.3). Evento `operaciones.traslado.estado_cambiado` (y `operaciones.traslado.alerta_climatica` si la regla dejó una alerta) |
+| `POST /solicitudes/{id}/cancelacion` | `cliente` (de su organización), `operador`, `administrador` | `Idempotency-Key` obligatorio (si falta, `422`); `{"motivo": "texto"}` | `200` vista con el traslado `CANCELADO` y `cancelacion` (`APROBADA`, `tardia` si faltan menos de 24 h). Es **el mismo caso de uso** que `POST /internas/solicitudes/{id}/cancelacion` (§4.1): se aplica en el momento y devuelve el lugar a la franja en la misma transacción (R-45). La clave se guarda con la organización **de la solicitud** y el endpoint `cancelacion`. `404` · `409 ESTADO_NO_PERMITE_OPERACION` (traslado `EN_CURSO`, `COMPLETADO` o ya `CANCELADO`) · `409 CLAVE_IDEMPOTENCIA_REUTILIZADA` · `422`. Evento `operaciones.cancelacion.registrada`; si el traslado estaba `PENDIENTE`, `operaciones.traslado.estado_cambiado` y se descartan sus eventos sin publicar (R-48, sin avisos) |
 
 - **Se eliminan** (ADR-024): `POST /solicitudes/{id}/aceptacion`, `/contrapropuesta`, `/rechazo` y `/cancelacion-tardia`, y la tarea periódica de vencimiento de contrapropuestas. Los eventos `operaciones.solicitud.recibida`, `.contrapropuesta`, `.rechazada`, `.rechazada_por_cliente`, `.vencida` y `.cancelada` ya no se publican.
 - La **vista de solicitud** (§6) no cambia de forma. Los campos de la revisión (`hora_llegada_solicitada`, `contrapropuesta`, `motivo_rechazo`) quedan siempre en `null`.
-- **Estados del traslado que se producen** (ADR-024): `PROGRAMADO`, `EN_CURSO`, `COMPLETADO` y `CANCELADO`. `ASIGNADO`, `NO_REALIZADO` e `INTERRUMPIDO` siguen en el contrato público, pero no se producen en esta versión.
+- **Estados del traslado que se producen** (ADR-024 y ADR-039): `PENDIENTE`, `PROGRAMADO`, `EN_CURSO`, `COMPLETADO` y `CANCELADO`. `ASIGNADO`, `NO_REALIZADO` e `INTERRUMPIDO` siguen en el contrato público, pero no se producen en esta versión.
 - **Métrica nueva:** `rumbo_traslados_estado_total{estado}` (contador, una vez por transición aplicada).
 
 ## 13. Operaciones — clima en las reservas (ADR-025)
@@ -358,7 +363,7 @@ Base `notificaciones` (MongoDB). Estilo en capas (ADR-010).
 | `traslado.alerta_climatica` | — | ROL `operador` y ORGANIZACION | Alerta climática | `NO_OPERABLE`: "El aeropuerto no está operable para «{cosa.descripcion}» ({motivos separados por coma})." · `NO_VERIFICADO`: "No se pudo verificar el clima del aeropuerto para «{cosa.descripcion}»." |
 | `traslado.estado_cambiado` | `traslado.estado = EN_CURSO` | ORGANIZACION | Traslado en curso | "Salió el traslado de «{cosa.descripcion}»." |
 | `traslado.estado_cambiado` | `traslado.estado = COMPLETADO` | ORGANIZACION | Traslado completado | "Llegó «{cosa.descripcion}» a {destino.nombre}." |
-| `traslado.estado_cambiado` | otro estado | — | (sin aviso) | |
+| `traslado.estado_cambiado` | otro estado (entre ellos `PROGRAMADO` y `CANCELADO`: R-48 depende de que no avisen) | — | (sin aviso) | |
 
 - Fechas y horas del mensaje: `dd/mm` y `HH:MM` en hora de Argentina, de `traslado.franja`.
 - Si un evento genera varios avisos, el `id` de cada uno es `<id del mensaje>-<n>`, con `n` desde 1 en el orden de la tabla. Si genera uno solo, el `id` es el del mensaje.
@@ -398,7 +403,7 @@ En Operaciones; por el gateway, con el prefijo `/api/operaciones`.
 - **`GET /traslados/busqueda?q=&organizacion_id=&estado=&desde=&hasta=&alerta=&orden=fecha|relevancia&pagina=&tamanio=`**
   - roles `operador`, `administrador` y `cliente` (**al cliente se le fuerza su organización**, con un `fq` tomado de la identidad del gateway);
   - `q`: texto libre sobre la descripción de la cosa, los nombres y direcciones de origen y destino y la referencia externa. **Tienen que aparecer todas las palabras** (en cualquiera de esos campos: `mm=100%` de eDisMax, [ADR-033](adr/ADR-033-busqueda-todas-las-palabras.md)), con el análisis en español (sin mayúsculas, sin tildes, plural a singular y sin stopwords);
-  - `estado`: estado del traslado; `desde` y `hasta`: `AAAA-MM-DD` sobre el inicio de la franja; `alerta=true`: solo los que tienen alerta climática;
+  - `estado`: estado del traslado (`PENDIENTE`, `PROGRAMADO`, `EN_CURSO`, `COMPLETADO` o `CANCELADO`); `desde` y `hasta`: `AAAA-MM-DD` sobre el inicio de la franja; `alerta=true`: solo los que tienen alerta climática;
   - `orden=fecha` (por defecto): por inicio de la franja, ascendente. `orden=relevancia`: por puntaje; sin `q`, se ordena por fecha;
   - responde una página de `{"solicitud_id", "traslado_id", "organizacion_id", "referencia_externa", "descripcion", "origen_nombre", "destino_nombre", "estado_traslado", "franja_inicio", "franja_fin", "alerta_climatica": "NO_OPERABLE" | "NO_VERIFICADO" | null, "cancelacion_tardia": bool}`;
   - `503 SERVICIO_NO_DISPONIBLE` si Solr no responde.

@@ -1,7 +1,7 @@
 # ADR-021 — Capacidad publicada de autoservicio: reservar una franja (D8, reemplaza parcialmente a ADR-002, ADR-004, ADR-006, ADR-008, ADR-009, ADR-014 y ADR-019)
 
 - **Fecha:** 2026-10-28
-- **Estado:** aceptada
+- **Estado:** aceptada — la respuesta `201 PROGRAMADO` y "se mantuvo `PROGRAMADO` como estado inicial" quedan **reemplazadas por [ADR-039](ADR-039-traslado-pendiente.md)**: la reserva responde `201` con el traslado `PENDIENTE`, que pasa a `PROGRAMADO` cuando el broker confirma su evento (contrato 5.0.0). El resto sigue vigente.
 - **Reemplaza a:**
   - de [ADR-002](ADR-002-contrato-propio.md) y [ADR-006](ADR-006-contrato-generico-v2.md): el **flujo** de la capacidad. Antes era `202` con la solicitud `RECIBIDA`, la revisión del operador, la `CONTRAPROPUESTA` (también cuando no se pedía hora), la respuesta del consumidor y la cancelación tardía pendiente de aprobación;
   - de [ADR-019](ADR-019-contrato-sin-version-en-la-ruta.md): la lista de operaciones del contrato 3.0.0 (`respuesta-contrapropuesta` deja de existir);

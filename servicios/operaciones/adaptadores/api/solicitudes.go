@@ -109,7 +109,7 @@ func (h *Handler) listar(c *gin.Context) {
 		EstadoTraslado: c.Query("estado_traslado"), Pagina: pagina, Tamanio: tamanio})
 	if errors.Is(err, dominio.ErrDatosInvalidos) {
 		datosInvalidos(c, "fecha, estado_traslado, pagina o tamanio",
-			"fecha AAAA-MM-DD; estado_traslado PROGRAMADO, EN_CURSO, COMPLETADO o CANCELADO; pagina desde 1; tamanio de 1 a 100")
+			"fecha AAAA-MM-DD; estado_traslado PENDIENTE, PROGRAMADO, EN_CURSO, COMPLETADO o CANCELADO; pagina desde 1; tamanio de 1 a 100")
 		return
 	}
 	if err != nil {

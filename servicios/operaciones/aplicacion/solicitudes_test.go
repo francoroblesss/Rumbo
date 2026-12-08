@@ -110,7 +110,7 @@ func TestReservar(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.Estado != "ACEPTADA" || v.Traslado == nil || v.Traslado.Estado != "PROGRAMADO" || v.Traslado.Franja == nil ||
+	if v.Estado != "ACEPTADA" || v.Traslado == nil || v.Traslado.Estado != "PENDIENTE" || v.Traslado.Franja == nil ||
 		v.Traslado.Franja.Inicio != "2026-10-16T10:00:00-03:00" || v.Traslado.Franja.Fin != "2026-10-16T12:00:00-03:00" ||
 		v.Traslado.HoraLlegadaComprometida != v.Traslado.Franja.Fin {
 		t.Fatalf("vista inesperada: %+v %+v", v, v.Traslado)
@@ -223,8 +223,18 @@ func comun() dominio.DatosSolicitud {
 	return d
 }
 
-// reservar hace una reserva con una clave nueva y devuelve su id.
+// reservar hace una reserva con una clave nueva, simula que el relay publicó su evento (el
+// traslado queda PROGRAMADO, R-48) y devuelve su id. Para una reserva que queda PENDIENTE (el
+// broker caído), reservarPendiente.
 func (e *escenario) reservar(t *testing.T, org string, d dominio.DatosSolicitud, inicio time.Time) string {
+	t.Helper()
+	id := e.reservarPendiente(t, org, d, inicio)
+	e.publicar(t)
+	return id
+}
+
+// reservarPendiente hace una reserva sin publicar su evento: el traslado queda PENDIENTE.
+func (e *escenario) reservarPendiente(t *testing.T, org string, d dominio.DatosSolicitud, inicio time.Time) string {
 	t.Helper()
 	e.claves++
 	v, err := e.casos.Reservar(context.Background(), org, d, inicio, clave(fmt.Sprintf("clave-%04d", e.claves), "h"))
@@ -232,6 +242,31 @@ func (e *escenario) reservar(t *testing.T, org string, d dominio.DatosSolicitud,
 		t.Fatalf("reservar: %v", err)
 	}
 	return v.ID
+}
+
+// publicar simula una vuelta del relay con el broker sano: en una transacción, marca publicado
+// cada evento pendiente (no descartado) y llama a ConfirmarPublicacion, como relay.go. Los eventos
+// que esa confirmación agrega quedan para la próxima vuelta.
+func (e *escenario) publicar(t *testing.T) {
+	t.Helper()
+	err := e.uow.Ejecutar(context.Background(), func(ctx context.Context, tx puertos.Transaccion) error {
+		txm := tx.(*txMemoria)
+		n := len(txm.e.Outbox)
+		for i := 0; i < n; i++ {
+			m := txm.e.Outbox[i]
+			if m.Publicado || m.Descartado {
+				continue
+			}
+			txm.e.Outbox[i].Publicado = true
+			if err := e.casos.ConfirmarPublicacion(ctx, tx, m.RoutingKey, m.Sobre.AgregadoID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("publicar: %v", err)
+	}
 }
 
 var noOperable = dominio.Operabilidad{Operable: false, Motivos: []string{"HIGH_WIND", "HIGH_GUSTS"}, ObservadoEn: ahora}
@@ -243,23 +278,27 @@ func TestAvanzarEstado(t *testing.T) {
 		e := nuevoEscenario()
 		id := e.reservar(t, "org-1", comun(), franja16)
 		v, err := e.casos.AvanzarEstado(ctx, "", id, dominio.TrasladoEnCurso)
-		if err != nil || v.Traslado.Estado != "EN_CURSO" || v.Version != 2 {
+		if err != nil || v.Traslado.Estado != "EN_CURSO" || v.Version != 3 {
 			t.Fatalf("v = %+v, err = %v", v.Traslado, err)
 		}
 		e.reloj = ahora.Add(time.Hour)
 		v, err = e.casos.AvanzarEstado(ctx, "", id, dominio.TrasladoCompletado)
 		if err != nil || v.Traslado.Estado != "COMPLETADO" || v.Traslado.FinalizadoEn == nil ||
-			*v.Traslado.FinalizadoEn != "2026-10-15T10:00:00-03:00" || v.Version != 3 {
+			*v.Traslado.FinalizadoEn != "2026-10-15T10:00:00-03:00" || v.Version != 4 {
 			t.Fatalf("v = %+v, err = %v", v.Traslado, err)
 		}
+		// outbox[0] es la reserva (v1, PENDIENTE) y outbox[1] su confirmación (v2, PROGRAMADO, R-48).
 		outbox := e.uow.outbox()
-		if len(outbox) != 3 {
-			t.Fatalf("outbox = %d, se esperaba 3", len(outbox))
+		if len(outbox) != 4 {
+			t.Fatalf("outbox = %d, se esperaba 4", len(outbox))
 		}
-		if d := verificarEvento(t, outbox[1], dominio.EventoTrasladoEstado, 2, "ACEPTADA"); d.Solicitud.Traslado.Estado != "EN_CURSO" {
+		if d := verificarEvento(t, outbox[1], dominio.EventoTrasladoEstado, 2, "ACEPTADA"); d.Solicitud.Traslado.Estado != "PROGRAMADO" {
 			t.Fatalf("estado en el evento = %s", d.Solicitud.Traslado.Estado)
 		}
-		if d := verificarEvento(t, outbox[2], dominio.EventoTrasladoEstado, 3, "ACEPTADA"); d.Solicitud.Traslado.Estado != "COMPLETADO" {
+		if d := verificarEvento(t, outbox[2], dominio.EventoTrasladoEstado, 3, "ACEPTADA"); d.Solicitud.Traslado.Estado != "EN_CURSO" {
+			t.Fatalf("estado en el evento = %s", d.Solicitud.Traslado.Estado)
+		}
+		if d := verificarEvento(t, outbox[3], dominio.EventoTrasladoEstado, 4, "ACEPTADA"); d.Solicitud.Traslado.Estado != "COMPLETADO" {
 			t.Fatalf("estado en el evento = %s", d.Solicitud.Traslado.Estado)
 		}
 		if e.clima.consultas != 0 {
@@ -268,13 +307,13 @@ func TestAvanzarEstado(t *testing.T) {
 
 		t.Run("repetir el último avance: misma vista y sin evento (CA-38)", func(t *testing.T) {
 			otra, err := e.casos.AvanzarEstado(ctx, "", id, dominio.TrasladoCompletado)
-			if err != nil || mustJSON(t, otra) != mustJSON(t, v) || len(e.uow.outbox()) != 3 {
+			if err != nil || mustJSON(t, otra) != mustJSON(t, v) || len(e.uow.outbox()) != 4 {
 				t.Fatalf("err = %v, outbox = %d", err, len(e.uow.outbox()))
 			}
 		})
 		t.Run("volver atrás: estado no permite", func(t *testing.T) {
 			_, err := e.casos.AvanzarEstado(ctx, "", id, dominio.TrasladoEnCurso)
-			if !errors.Is(err, dominio.ErrEstadoNoPermite) || len(e.uow.outbox()) != 3 {
+			if !errors.Is(err, dominio.ErrEstadoNoPermite) || len(e.uow.outbox()) != 4 {
 				t.Fatalf("err = %v", err)
 			}
 		})
@@ -312,17 +351,17 @@ func TestAvanzarEstado(t *testing.T) {
 		}
 		a := v.Traslado.AlertaClimatica
 		if v.Traslado.Estado != "EN_CURSO" || a == nil || a.Estado != "NO_OPERABLE" || len(a.Motivos) != 2 ||
-			*a.ObservadoEn != "2026-10-15T09:00:00-03:00" || v.Version != 3 {
+			*a.ObservadoEn != "2026-10-15T09:00:00-03:00" || v.Version != 4 {
 			t.Fatalf("vista inesperada: %+v %+v", v.Traslado, a)
 		}
 		outbox := e.uow.outbox()
-		if len(outbox) != 3 || e.clima.consultas != 1 {
+		if len(outbox) != 4 || e.clima.consultas != 1 {
 			t.Fatalf("outbox = %d, consultas = %d", len(outbox), e.clima.consultas)
 		}
-		if d := verificarEvento(t, outbox[1], dominio.EventoTrasladoEstado, 2, "ACEPTADA"); d.Solicitud.Traslado.AlertaClimatica != nil {
+		if d := verificarEvento(t, outbox[2], dominio.EventoTrasladoEstado, 3, "ACEPTADA"); d.Solicitud.Traslado.AlertaClimatica != nil {
 			t.Fatal("el evento de estado lleva la vista de su transición, todavía sin alerta")
 		}
-		verificarEvento(t, outbox[2], dominio.EventoAlertaClimatica, 3, "ACEPTADA")
+		verificarEvento(t, outbox[3], dominio.EventoAlertaClimatica, 4, "ACEPTADA")
 	})
 
 	t.Run("al aeropuerto con el clima caído: cambia igual y queda NO_VERIFICADO (CA-36)", func(t *testing.T) {
@@ -337,7 +376,7 @@ func TestAvanzarEstado(t *testing.T) {
 		if v.Traslado.Estado != "EN_CURSO" || a == nil || a.Estado != "NO_VERIFICADO" || a.ObservadoEn != nil || len(a.Motivos) != 0 {
 			t.Fatalf("vista inesperada: %+v %+v", v.Traslado, a)
 		}
-		verificarEvento(t, e.uow.outbox()[2], dominio.EventoAlertaClimatica, 3, "ACEPTADA")
+		verificarEvento(t, e.uow.outbox()[3], dominio.EventoAlertaClimatica, 4, "ACEPTADA")
 	})
 
 	t.Run("al aeropuerto con la misma alerta que ya tenía: solo el evento de estado", func(t *testing.T) {
@@ -352,7 +391,7 @@ func TestAvanzarEstado(t *testing.T) {
 			t.Fatalf("v = %+v, err = %v, consultas = %d", v.Traslado, err, e.clima.consultas)
 		}
 		outbox := e.uow.outbox()
-		if len(outbox) != 3 || outbox[2].Sobre.Tipo != string(dominio.EventoTrasladoEstado) {
+		if len(outbox) != 4 || outbox[3].Sobre.Tipo != string(dominio.EventoTrasladoEstado) {
 			t.Fatalf("outbox = %d, último = %s", len(outbox), outbox[len(outbox)-1].Sobre.Tipo)
 		}
 	})
@@ -377,21 +416,21 @@ func TestRevisarClimaDeReserva(t *testing.T) {
 			t.Fatal(err)
 		}
 		v, _ := e.casos.Obtener(ctx, "", id)
-		if a := v.Traslado.AlertaClimatica; a == nil || a.Estado != "NO_OPERABLE" || len(a.Motivos) != 2 || v.Version != 2 {
+		if a := v.Traslado.AlertaClimatica; a == nil || a.Estado != "NO_OPERABLE" || len(a.Motivos) != 2 || v.Version != 3 {
 			t.Fatalf("vista inesperada: %+v", v.Traslado)
 		}
 		outbox := e.uow.outbox()
-		if len(outbox) != 2 {
-			t.Fatalf("outbox = %d, se esperaba 2", len(outbox))
+		if len(outbox) != 3 {
+			t.Fatalf("outbox = %d, se esperaba 3", len(outbox))
 		}
-		verificarEvento(t, outbox[1], dominio.EventoAlertaClimatica, 2, "ACEPTADA")
+		verificarEvento(t, outbox[2], dominio.EventoAlertaClimatica, 3, "ACEPTADA")
 
 		t.Run("evento reentregado: no escribe ni publica de nuevo", func(t *testing.T) {
 			if err := e.casos.RevisarClimaDeReserva(ctx, id); err != nil {
 				t.Fatal(err)
 			}
 			v, _ := e.casos.Obtener(ctx, "", id)
-			if v.Version != 2 || len(e.uow.outbox()) != 2 {
+			if v.Version != 3 || len(e.uow.outbox()) != 3 {
 				t.Fatalf("versión = %d, outbox = %d", v.Version, len(e.uow.outbox()))
 			}
 		})
@@ -404,7 +443,7 @@ func TestRevisarClimaDeReserva(t *testing.T) {
 			t.Fatal(err)
 		}
 		v, _ := e.casos.Obtener(ctx, "", id)
-		if v.Traslado.AlertaClimatica != nil || v.Version != 1 || len(e.uow.outbox()) != 1 || e.clima.consultas != 1 {
+		if v.Traslado.AlertaClimatica != nil || v.Version != 2 || len(e.uow.outbox()) != 2 || e.clima.consultas != 1 {
 			t.Fatalf("versión = %d, outbox = %d, consultas = %d", v.Version, len(e.uow.outbox()), e.clima.consultas)
 		}
 	})
@@ -420,7 +459,7 @@ func TestRevisarClimaDeReserva(t *testing.T) {
 		if a := v.Traslado.AlertaClimatica; a == nil || a.Estado != "NO_VERIFICADO" {
 			t.Fatalf("alerta inesperada: %+v", a)
 		}
-		verificarEvento(t, e.uow.outbox()[1], dominio.EventoAlertaClimatica, 2, "ACEPTADA")
+		verificarEvento(t, e.uow.outbox()[2], dominio.EventoAlertaClimatica, 3, "ACEPTADA")
 	})
 
 	t.Run("fuera de la ventana o sin aeropuerto: no consulta", func(t *testing.T) {
@@ -432,7 +471,7 @@ func TestRevisarClimaDeReserva(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if e.clima.consultas != 0 || len(e.uow.outbox()) != 2 {
+		if e.clima.consultas != 0 || len(e.uow.outbox()) != 4 {
 			t.Fatalf("consultas = %d, outbox = %d", e.clima.consultas, len(e.uow.outbox()))
 		}
 	})
@@ -563,7 +602,7 @@ func TestCancelarDesdeWeb(t *testing.T) {
 		t.Fatalf("no se devolvió el lugar: %+v", f)
 	}
 	outbox := e.uow.outbox()
-	verificarEvento(t, outbox[len(outbox)-1], dominio.EventoCancelacionRegistrada, 2, "ACEPTADA")
+	verificarEvento(t, outbox[len(outbox)-1], dominio.EventoCancelacionRegistrada, 3, "ACEPTADA")
 
 	t.Run("el cliente repite con la misma clave: la misma respuesta", func(t *testing.T) {
 		otra, err := e.casos.CancelarDesdeWeb(ctx, "org-1", id, "cambio de planes", idem)
@@ -609,4 +648,119 @@ func mustJSON(t *testing.T, v any) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// TestTrasladoPendiente cubre R-48 (ADR-039): la reserva nace PENDIENTE y pasa a PROGRAMADO
+// cuando el relay publica su evento; cancelada siendo PENDIENTE, no sale ningún aviso.
+func TestTrasladoPendiente(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("la confirmación del relay la pasa a PROGRAMADO una sola vez", func(t *testing.T) {
+		e := nuevoEscenario()
+		id := e.reservarPendiente(t, "org-1", comun(), franja16)
+		if v, _ := e.casos.Obtener(ctx, "", id); v.Traslado.Estado != "PENDIENTE" || v.Version != 1 {
+			t.Fatalf("recién reservada: %s v%d", v.Traslado.Estado, v.Version)
+		}
+		e.publicar(t)
+		v, _ := e.casos.Obtener(ctx, "", id)
+		if v.Traslado.Estado != "PROGRAMADO" || v.Version != 2 {
+			t.Fatalf("después de publicar: %s v%d", v.Traslado.Estado, v.Version)
+		}
+		outbox := e.uow.outbox()
+		if len(outbox) != 2 || !outbox[0].Publicado {
+			t.Fatalf("outbox = %+v", outbox)
+		}
+		verificarEvento(t, outbox[1], dominio.EventoTrasladoEstado, 2, "ACEPTADA")
+
+		// El relay publica dos veces el mismo evento (se cayó antes de marcarlo): no hay otra transición.
+		err := e.uow.Ejecutar(ctx, func(ctx context.Context, tx puertos.Transaccion) error {
+			return e.casos.ConfirmarPublicacion(ctx, tx, string(dominio.EventoAceptada), id)
+		})
+		if v, _ := e.casos.Obtener(ctx, "", id); err != nil || v.Version != 2 || len(e.uow.outbox()) != 2 {
+			t.Fatalf("publicación repetida: err = %v, v%d, outbox = %d", err, v.Version, len(e.uow.outbox()))
+		}
+	})
+
+	t.Run("otros tipos de evento y solicitudes inexistentes no confirman nada", func(t *testing.T) {
+		e := nuevoEscenario()
+		id := e.reservarPendiente(t, "org-1", comun(), franja16)
+		err := e.uow.Ejecutar(ctx, func(ctx context.Context, tx puertos.Transaccion) error {
+			if err := e.casos.ConfirmarPublicacion(ctx, tx, string(dominio.EventoTrasladoEstado), id); err != nil {
+				return err
+			}
+			return e.casos.ConfirmarPublicacion(ctx, tx, string(dominio.EventoAceptada), "sol-no-existe")
+		})
+		if v, _ := e.casos.Obtener(ctx, "", id); err != nil || v.Traslado.Estado != "PENDIENTE" {
+			t.Fatalf("err = %v, estado = %s", err, v.Traslado.Estado)
+		}
+	})
+
+	t.Run("un traslado PENDIENTE no se inicia (409)", func(t *testing.T) {
+		e := nuevoEscenario()
+		id := e.reservarPendiente(t, "org-1", comun(), franja16)
+		if _, err := e.casos.AvanzarEstado(ctx, "", id, dominio.TrasladoEnCurso); !errors.Is(err, dominio.ErrEstadoNoPermite) {
+			t.Fatalf("PENDIENTE → EN_CURSO: %v", err)
+		}
+	})
+
+	t.Run("cancelado siendo PENDIENTE: libera la franja, descarta la reserva y no emite cancelacion.registrada", func(t *testing.T) {
+		e := nuevoEscenario()
+		id := e.reservarPendiente(t, "org-1", conPeso(400), franja16)
+		v, err := e.casos.Cancelar(ctx, "org-1", id, "cambio de planes", nil)
+		if err != nil || v.Traslado.Estado != "CANCELADO" || v.Version != 2 {
+			t.Fatalf("v = %+v, err = %v", v.Traslado, err)
+		}
+		if f := e.disponibles(t); f.TrasladosDisponibles != 2 || f.KgDisponibles != 1000 {
+			t.Fatalf("no se devolvió el lugar: %+v", f)
+		}
+		outbox := e.uow.outbox()
+		if len(outbox) != 2 || !outbox[0].Descartado || outbox[0].Sobre.Tipo != string(dominio.EventoAceptada) {
+			t.Fatalf("la reserva tenía que quedar descartada: %+v", outbox)
+		}
+		if d := verificarEvento(t, outbox[1], dominio.EventoTrasladoEstado, 2, "ACEPTADA"); d.Solicitud.Traslado.Estado != "CANCELADO" {
+			t.Fatalf("estado en el evento = %s", d.Solicitud.Traslado.Estado)
+		}
+		for _, m := range outbox {
+			if m.Sobre.Tipo == string(dominio.EventoCancelacionRegistrada) {
+				t.Fatal("cancelacion.registrada genera avisos: no se tiene que escribir")
+			}
+		}
+
+		// Vuelve el broker: la reserva descartada no sale y no hay transición.
+		e.publicar(t)
+		outbox = e.uow.outbox()
+		if outbox[0].Publicado || !outbox[1].Publicado || len(outbox) != 2 {
+			t.Fatalf("después de publicar: %+v", outbox)
+		}
+		if v, _ := e.casos.Obtener(ctx, "", id); v.Traslado.Estado != "CANCELADO" || v.Version != 2 {
+			t.Fatalf("estado final: %s v%d", v.Traslado.Estado, v.Version)
+		}
+	})
+
+	t.Run("cancelado ya PROGRAMADO: cancelación normal, sin descartar", func(t *testing.T) {
+		e := nuevoEscenario()
+		id := e.reservar(t, "org-1", comun(), franja16)
+		if _, err := e.casos.Cancelar(ctx, "org-1", id, "cambio de planes", nil); err != nil {
+			t.Fatal(err)
+		}
+		outbox := e.uow.outbox()
+		verificarEvento(t, outbox[len(outbox)-1], dominio.EventoCancelacionRegistrada, 3, "ACEPTADA")
+		for _, m := range outbox {
+			if m.Descartado {
+				t.Fatalf("no se descarta nada de un traslado PROGRAMADO: %+v", m)
+			}
+		}
+	})
+
+	t.Run("el clima se revisa aunque la reserva siga PENDIENTE", func(t *testing.T) {
+		e := nuevoEscenario()
+		e.clima.operabilidad = noOperable
+		id := e.reservarPendiente(t, "org-1", alAeropuerto(), franjaHoy)
+		if err := e.casos.RevisarClimaDeReserva(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		if v, _ := e.casos.Obtener(ctx, "", id); v.Traslado.AlertaClimatica == nil || v.Traslado.Estado != "PENDIENTE" {
+			t.Fatalf("vista inesperada: %+v", v.Traslado)
+		}
+	})
 }

@@ -319,6 +319,54 @@ func TestTrasladoPendiente(t *testing.T) {
 			t.Fatalf("estado final: %s", e)
 		}
 	})
+
+	// ADR-040: el relay procesa un evento por transacción. Mientras espera la confirmación de una
+	// reserva, solo esa solicitud está tomada: cancelar otra de la misma vuelta no espera.
+	t.Run("un evento por transacción: la cancelación de otra solicitud de la misma vuelta no espera", func(t *testing.T) {
+		broker.caer(true)
+		a, b := reservar(t), reservar(t)
+		_, _ = relay.PublicarPendientes(ctx)
+		broker.caer(false)
+
+		broker.frenar(a.ID)
+		relayListo := make(chan error, 1)
+		go func() { _, err := relay.PublicarPendientes(ctx); relayListo <- err }()
+		<-broker.adentro // el relay leyó a y b en la misma vuelta y está esperando la confirmación de a
+
+		cancelacion := make(chan error, 1)
+		go func() { _, err := casos.Cancelar(ctx, "org-1", b.ID, "cambio de planes", nil); cancelacion <- err }()
+		select {
+		case err := <-cancelacion:
+			if err != nil {
+				close(broker.seguir)
+				t.Fatal(err)
+			}
+		case <-time.After(3 * time.Second):
+			close(broker.seguir)
+			<-cancelacion
+			t.Fatal("la cancelación de b esperó al relay, que estaba publicando a")
+		}
+		if e, _ := estado(t, a.ID); e != "PENDIENTE" {
+			t.Fatalf("mientras el broker no confirma, a sigue PENDIENTE: %s", e)
+		}
+
+		close(broker.seguir)
+		if err := <-relayListo; err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			_, _ = relay.PublicarPendientes(ctx)
+		}
+		if e, _ := estado(t, a.ID); e != "PROGRAMADO" {
+			t.Fatalf("a: %s", e)
+		}
+		if got := strings.Join(broker.tipos(b.ID), ","); got != "operaciones.traslado.estado_cambiado" {
+			t.Fatalf("b se canceló siendo PENDIENTE: solo sale su estado_cambiado, salió %s", got)
+		}
+		if e, _ := estado(t, b.ID); e != "CANCELADO" {
+			t.Fatalf("b: %s", e)
+		}
+	})
 }
 
 // TestPendienteSinDeadlocks corre a la vez reservas, cancelaciones (de traslados PENDIENTE y

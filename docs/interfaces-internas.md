@@ -83,7 +83,7 @@ Base: `OPERACIONES_URL` (en Docker, `http://operaciones:8082`). Headers: `X-Corr
   - El `201` (y su reintento con la misma clave) dice `PENDIENTE`.
   - El relay, en la misma transacción en la que marca publicado el `operaciones.solicitud.aceptada`, pasa el traslado a `PROGRAMADO` (versión 2) y agrega `operaciones.traslado.estado_cambiado`. Integración se entera por ese evento.
   - Cancelar un traslado `PENDIENTE` marca `descartado_en` en sus eventos sin publicar y escribe `estado_cambiado` (`CANCELADO`) en lugar de `cancelacion.registrada`: **ningún aviso**.
-  - Orden de bloqueos, el mismo en todas las transacciones: **solicitud → franja → outbox**. El relay bloquea las solicitudes de los `aceptada` de su lote antes de tomar las filas del outbox.
+  - Orden de bloqueos, el mismo en todas las transacciones: **solicitud → franja → outbox**. El relay procesa cada evento en su propia transacción: si es un `aceptada`, bloquea su solicitud antes de tomar la fila del outbox, y la suelta en el commit de ese mensaje ([ADR-040](adr/ADR-040-relay-un-evento-por-transaccion.md)).
 - Operaciones verifica que la solicitud sea de `X-Rumbo-Organizacion` (si no, `404`).
 - Los errores 4xx traen el `codigo` del contrato público: Integración los reenvía tal cual. Un 5xx, un timeout o el breaker abierto son `503 SERVICIO_NO_DISPONIBLE` con `Retry-After: 30`.
 

@@ -1,7 +1,7 @@
 # ADR-039 — El traslado nace PENDIENTE y pasa a PROGRAMADO cuando el broker confirma su evento (D4, D5, D8) (reemplaza parcialmente a ADR-021, ADR-022 y ADR-024)
 
 - **Fecha:** 07/12/2026
-- **Estado:** aceptada
+- **Estado:** aceptada — **cómo bloquea el relay** (§4: una transacción por vuelta, con las solicitudes de todos sus `aceptada` tomadas hasta el commit) y la consecuencia "como máximo 5 s" quedan **reemplazados por [ADR-040](ADR-040-relay-un-evento-por-transaccion.md)**: el relay procesa un evento por transacción, y una solicitud queda retenida como máximo lo que tarda su mensaje.
 - **Reemplaza parcialmente a:**
   - [ADR-021](ADR-021-capacidad-de-autoservicio.md): la reserva responde `201` con el traslado **`PENDIENTE`**, no `PROGRAMADO`. Ya no vale "se mantuvo `PROGRAMADO` como estado inicial". El contrato pasa a la 5.0.0;
   - [ADR-024](ADR-024-alcance-de-la-presentacion.md): el ciclo reducido del traslado pasa a ser `PENDIENTE → PROGRAMADO → EN_CURSO → COMPLETADO`, o `CANCELADO`;

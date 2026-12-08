@@ -8,7 +8,7 @@ Cada decisión se conserva en un archivo independiente `ADR-NNN-titulo-corto.md`
 | D1 | Límites de los servicios | E1 (validación en E2) | [ADR-001](ADR-001-limites-de-los-servicios.md), validado en [ADR-013](ADR-013-validacion-d1-d3.md) |
 | D2 | Arquitectura interna de los servicios | E2 | [ADR-010](ADR-010-estilos-internos.md) |
 | D3 | Persistencia | E1 inicial (validación en E2) | [ADR-003](ADR-003-persistencia.md), motor reemplazado por [ADR-005](ADR-005-mysql-como-motor-relacional.md), validado en [ADR-013](ADR-013-validacion-d1-d3.md) |
-| D4 | Consistencia y concurrencia | Presentación | [ADR-022](ADR-022-consistencia-y-concurrencia.md), orden de bloqueos con el outbox y traslado `PENDIENTE` en [ADR-039](ADR-039-traslado-pendiente.md) |
+| D4 | Consistencia y concurrencia | Presentación | [ADR-022](ADR-022-consistencia-y-concurrencia.md), orden de bloqueos con el outbox y traslado `PENDIENTE` en [ADR-039](ADR-039-traslado-pendiente.md), relay con un evento por transacción en [ADR-040](ADR-040-relay-un-evento-por-transaccion.md) |
 | D5 | Comunicación entre servicios | E1 inicial (validación en E2) | [ADR-004](ADR-004-comunicacion-entre-servicios.md), validado en [ADR-016](ADR-016-validacion-d5.md), reserva síncrona en [ADR-021](ADR-021-capacidad-de-autoservicio.md) |
 | D6 | Búsqueda | E2 | [ADR-011](ADR-011-busqueda.md), todas las palabras del texto (`mm=100%`) en [ADR-033](ADR-033-busqueda-todas-las-palabras.md) |
 | D7 | Caché | E2 | [ADR-007](ADR-007-cache.md), sin guardar después de una lectura fallida en [ADR-036](ADR-036-ajustes-de-observabilidad-para-el-final.md), TTL de 10 min según el ritmo real de consulta en [ADR-038](ADR-038-ttl-de-la-cache-de-integracion.md) |
@@ -46,6 +46,7 @@ Cada decisión se conserva en un archivo independiente `ADR-NNN-titulo-corto.md`
 | [ADR-037](ADR-037-timeout-por-entorno.md) | El timeout por intento de Integración a Operaciones se configura por entorno (1 s en local, 3 s en Render) y el tope de 4 s es el plazo de toda la llamada (reemplaza parcialmente a ADR-035) |
 | [ADR-038](ADR-038-ttl-de-la-cache-de-integracion.md) | El TTL de la caché de Integración pasa de 60 s a 10 min (configurable con `CACHE_TTL_SOLICITUDES`, jitter de 0 a TTL/6): quien reservó consulta cada algunos minutos, la frescura la da la invalidación por evento y el TTL es la red de seguridad (reemplaza parcialmente a ADR-007) |
 | [ADR-039](ADR-039-traslado-pendiente.md) | El traslado nace `PENDIENTE` y pasa a `PROGRAMADO` cuando el relay publica su evento, en la misma transacción que `publicado_en`; cancelado siendo `PENDIENTE`, se descartan sus eventos sin publicar y se escribe `estado_cambiado` en lugar de `cancelacion.registrada` (ningún aviso); orden de bloqueos solicitud → outbox; contrato 5.0.0 (reemplaza parcialmente a ADR-021, ADR-022 y ADR-024) |
+| [ADR-040](ADR-040-relay-un-evento-por-transaccion.md) | El relay procesa cada evento del outbox en su propia transacción (bloquea su solicitud, publica con confirmación, marca `publicado_en`, pasa a `PROGRAMADO` y confirma): una solicitud queda retenida como máximo lo que tarda su mensaje, y una cancelación de otra solicitud de la misma vuelta no espera (reemplaza parcialmente a ADR-039) |
 
 ## Formato
 ```

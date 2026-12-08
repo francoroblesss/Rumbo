@@ -4,10 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
-	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -23,7 +23,7 @@ import (
 // IntervaloRelay es cada cuánto el relay busca eventos pendientes en el outbox.
 const IntervaloRelay = 500 * time.Millisecond
 
-// LoteRelay es cuántos eventos publica por vuelta.
+// LoteRelay es cuántos eventos lee por vuelta (los publica de a uno, cada uno en su transacción).
 const LoteRelay = 100
 
 // Publicador es lo que el relay necesita del broker (lo cumple *mensajeria.Publicador).
@@ -37,7 +37,7 @@ type Publicador interface {
 // publicar dos veces (cae después de publicar y antes de marcar), los consumidores son idempotentes.
 //
 // Desde ADR-039, después de que el broker confirma un evento de los TiposAConfirmar (la reserva),
-// el relay llama al confirmador en su misma transacción: el traslado pasa de PENDIENTE a
+// el relay llama al confirmador en la misma transacción del evento (una por evento, ADR-040): el traslado pasa de PENDIENTE a
 // PROGRAMADO junto con publicado_en. Los eventos descartados (cancelados siendo PENDIENTE) no se
 // publican.
 type Relay struct {
@@ -91,76 +91,75 @@ type pendiente struct {
 	sobre, traza         []byte
 }
 
-// PublicarPendientes publica una tanda en una transacción READ COMMITTED (sin bloqueos de rango:
-// no frena los INSERT al outbox de las reservas). Orden de bloqueos, el mismo que la cancelación
-// (ADR-039): primero las solicitudes y después el outbox.
-//  1. Lee sin bloquear qué eventos están pendientes.
-//  2. Bloquea (FOR UPDATE, por id) las solicitudes de los eventos que piden confirmación. Si una
-//     cancelación tiene tomada alguna, espera a que termine.
-//  3. Bloquea esas filas del outbox (FOR UPDATE SKIP LOCKED: si hubiera otra réplica, no publica
-//     las mismas, ADR-013), descartando las que una cancelación marcó mientras esperaba.
-//  4. Publica cada una con confirmación del broker, marca publicado_en y, si corresponde, llama
-//     al confirmador (PENDIENTE → PROGRAMADO), todo en la misma transacción.
+// PublicarPendientes publica los eventos pendientes de a uno, cada uno en su propia transacción
+// (ADR-040): una solicitud queda retenida como máximo lo que tarda la confirmación de su mensaje,
+// no la de toda la vuelta. Primero lee sin bloquear hasta LoteRelay candidatos, en orden de id, y
+// después los procesa en ese orden con publicarUno.
 //
-// Ante el primer error se corta la tanda: se confirma lo publicado y el resto queda pendiente,
-// así se respeta el orden.
+// Ante el primer error de publicación corta la vuelta: lo ya publicado quedó confirmado y el resto
+// sigue pendiente, así se respeta el orden. Un evento descartado mientras tanto, o tomado por otra
+// réplica, se saltea.
 func (r *Relay) PublicarPendientes(ctx context.Context) (int, error) {
-	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
-	if err != nil {
-		return 0, fmt.Errorf("iniciar transacción del relay: %w", err)
-	}
-	defer tx.Rollback()
-
-	// 1. Qué hay pendiente, sin bloquear.
-	candidatos, err := leerPendientes(ctx, tx, `SELECT id, exchange_nombre, routing_key, agregado_id FROM outbox
+	candidatos, err := leerPendientes(ctx, r.db, `SELECT id, exchange_nombre, routing_key, agregado_id FROM outbox
 		WHERE publicado_en IS NULL AND descartado_en IS NULL ORDER BY id LIMIT ?`, LoteRelay)
-	if err != nil || len(candidatos) == 0 {
+	if err != nil {
 		return 0, err
 	}
-
-	// 2. Las solicitudes de los eventos que piden confirmación, en orden de id.
 	var tipos []string
 	if r.confirmador != nil {
 		tipos = r.confirmador.TiposAConfirmar()
 	}
-	ids := make([]any, 0, len(candidatos))
-	var solicitudes []any
-	for _, c := range candidatos {
-		ids = append(ids, c.id)
-		if slices.Contains(tipos, c.routingKey) && c.agregadoID.Valid && !slices.Contains(solicitudes, any(c.agregadoID.String)) {
-			solicitudes = append(solicitudes, c.agregadoID.String)
-		}
-	}
-	if len(solicitudes) > 0 {
-		filas, err := tx.QueryContext(ctx, `SELECT id FROM solicitudes WHERE id IN (`+marcas(len(solicitudes))+`)
-			ORDER BY id FOR UPDATE`, solicitudes...)
-		if err != nil {
-			return 0, fmt.Errorf("bloquear solicitudes del relay: %w", err)
-		}
-		filas.Close()
-	}
-
-	// 3. Las filas del outbox, releídas con bloqueo: las descartadas mientras tanto ya no están.
-	lote, err := leerPendientes(ctx, tx, `SELECT id, exchange_nombre, routing_key, agregado_id, sobre, contexto_traza
-		FROM outbox WHERE id IN (`+marcas(len(ids))+`) AND publicado_en IS NULL AND descartado_en IS NULL
-		ORDER BY id FOR UPDATE SKIP LOCKED`, ids...)
-	if err != nil {
-		return 0, err
-	}
-
-	// 4. Publicar, marcar y confirmar.
 	publicados := 0
-	var errPublicar error
-	for _, p := range lote {
-		if errPublicar = r.publicar(ctx, tx, p, tipos); errPublicar != nil {
-			break
+	for _, c := range candidatos {
+		publicado, err := r.publicarUno(ctx, c, tipos)
+		if err != nil {
+			return publicados, err
 		}
-		publicados++
+		if publicado {
+			publicados++
+		}
+	}
+	return publicados, nil
+}
+
+// publicarUno procesa un evento en una transacción READ COMMITTED (sin bloqueos de rango: no frena
+// los INSERT al outbox de las reservas), con el mismo orden de bloqueos que la cancelación
+// (ADR-039): primero la solicitud y después el outbox.
+//  1. Si el evento pide confirmación (la reserva), bloquea su solicitud (FOR UPDATE). Si una
+//     cancelación la tiene tomada, espera a que termine.
+//  2. Relee la fila del outbox con FOR UPDATE SKIP LOCKED: si una cancelación la descartó mientras
+//     esperaba, o la tomó otra réplica (ADR-013), no hay nada que hacer.
+//  3. Publica con confirmación del broker, marca publicado_en y, si corresponde, llama al
+//     confirmador (PENDIENTE → PROGRAMADO), y confirma la transacción.
+//
+// Devuelve si publicó.
+func (r *Relay) publicarUno(ctx context.Context, c pendiente, tipos []string) (bool, error) {
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return false, fmt.Errorf("iniciar transacción del relay: %w", err)
+	}
+	defer tx.Rollback()
+
+	if slices.Contains(tipos, c.routingKey) && c.agregadoID.Valid {
+		var id string
+		err := tx.QueryRowContext(ctx, `SELECT id FROM solicitudes WHERE id = ? FOR UPDATE`, c.agregadoID.String).Scan(&id)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return false, fmt.Errorf("bloquear la solicitud del relay: %w", err)
+		}
+	}
+
+	filas, err := leerPendientes(ctx, tx, `SELECT id, exchange_nombre, routing_key, agregado_id, sobre, contexto_traza
+		FROM outbox WHERE id = ? AND publicado_en IS NULL AND descartado_en IS NULL FOR UPDATE SKIP LOCKED`, c.id)
+	if err != nil || len(filas) == 0 {
+		return false, err
+	}
+	if err := r.publicar(ctx, tx, filas[0], tipos); err != nil {
+		return false, err
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("confirmar el relay: %w", err)
+		return false, fmt.Errorf("confirmar el relay: %w", err)
 	}
-	return publicados, errPublicar
+	return true, nil
 }
 
 // publicar publica una fila, la marca publicada y, si su tipo lo pide, llama al confirmador.
@@ -194,9 +193,14 @@ func (r *Relay) publicar(ctx context.Context, tx *sql.Tx, p pendiente, tipos []s
 	return nil
 }
 
+// consultor es lo que leerPendientes necesita: lo cumplen *sql.DB y *sql.Tx.
+type consultor interface {
+	QueryContext(ctx context.Context, consulta string, args ...any) (*sql.Rows, error)
+}
+
 // leerPendientes lee filas del outbox: con 4 columnas (sin sobre ni traza) o con 6.
-func leerPendientes(ctx context.Context, tx *sql.Tx, consulta string, args ...any) ([]pendiente, error) {
-	filas, err := tx.QueryContext(ctx, consulta, args...)
+func leerPendientes(ctx context.Context, db consultor, consulta string, args ...any) ([]pendiente, error) {
+	filas, err := db.QueryContext(ctx, consulta, args...)
 	if err != nil {
 		return nil, fmt.Errorf("leer outbox: %w", err)
 	}
@@ -221,9 +225,4 @@ func leerPendientes(ctx context.Context, tx *sql.Tx, consulta string, args ...an
 		return nil, fmt.Errorf("leer outbox: %w", err)
 	}
 	return lote, nil
-}
-
-// marcas devuelve "?, ?, …" con n marcas para un IN.
-func marcas(n int) string {
-	return strings.TrimSuffix(strings.Repeat("?, ", n), ", ")
 }
